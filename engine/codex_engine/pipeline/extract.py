@@ -39,6 +39,7 @@ The text layer and a future OCR layer feed the same builder: see
 """
 from __future__ import annotations
 
+import bisect
 import hashlib
 import io
 import re
@@ -321,12 +322,18 @@ def _dedupe(frags: list[_Frag]) -> list[_Frag]:
 def _chain_fragments(frags: list[_Frag]) -> list[list[_Frag]]:
     """Group fragments into visual lines (left-to-right chains)."""
     by_x = sorted(range(len(frags)), key=lambda i: (frags[i].bbox.x0, frags[i].baseline))
+    by_cy = sorted(range(len(frags)), key=lambda i: frags[i].bbox.cy)
+    cys = [frags[i].bbox.cy for i in by_cy]
+    max_size = max((f.size for f in frags), default=0.0)
     left_of: dict[int, int] = {}
     right_of: dict[int, int] = {}
     for j in by_x:
         b = frags[j]
         best, best_key = None, None
-        for i in by_x:
+        # Only fragments whose vertical centre is near b's can share its line.
+        window = 2 * max(b.size, max_size)
+        lo, hi = bisect.bisect_left(cys, b.bbox.cy - window), bisect.bisect_right(cys, b.bbox.cy + window)
+        for i in by_cy[lo:hi]:
             if i == j or i in right_of:
                 continue
             a = frags[i]
