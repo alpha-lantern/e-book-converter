@@ -2,21 +2,16 @@ import React, { useMemo, useEffect } from 'react';
 import { useStore } from '@nanostores/react';
 import { $currentPage } from '../stores/codexStore';
 import type { CodexBlock, CodexChapter } from '../types/codex';
+import { renderInlineMarkdown } from '../utils/inlineMarkdown';
 
 interface ReadingViewProps {
   blocks: CodexBlock[];
   chapters: CodexChapter[];
 }
 
-const parseMarkdown = (text: string | undefined) => {
-  if (!text) return { __html: '' };
-  
-  let html = text.replace(/\*\*\*(.+?)\*\*\*/g, '<strong><em>$1</em></strong>');
-  html = html.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
-  html = html.replace(/\*(.+?)\*/g, '<em>$1</em>');
-  
-  return { __html: html };
-};
+// Block content is untrusted PDF text: renderInlineMarkdown escapes it before
+// adding emphasis tags, so it is safe for dangerouslySetInnerHTML.
+const parseMarkdown = (text: string | null | undefined) => ({ __html: renderInlineMarkdown(text) });
 
 /**
  * ReadingView Component
