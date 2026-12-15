@@ -177,6 +177,15 @@ class ReadingItem:
     region_id: int = 0
     column: int = 0          # 0-based column index within the page; 0 for single-column
     column_count: int = 1    # number of columns detected in this region's band of the page
+    # What kind of flow this region belongs to, so the structure stage need not infer it:
+    #   "main"     - the main text flow (columns and bands of body text). A paragraph may
+    #                continue from one "main" region into the next when the boundary is a
+    #                column jump or a page jump.
+    #   "sidebar"  - a narrow side column / boxed callout, read after its band's main columns.
+    #   "footnote" - a footnote zone at the bottom of a page.
+    #   "odd"      - background images, rotated or garbage-geometry text.
+    # Paragraphs never continue into or out of a non-"main" region.
+    region_role: Literal["main", "sidebar", "footnote", "odd"] = "main"
 
     @property
     def bbox(self) -> BBox:
