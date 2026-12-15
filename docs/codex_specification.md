@@ -31,6 +31,7 @@ The document-level metadata container.
 | `base_size` | `float` | Reference (body) font size used for heuristic scoring. |
 | `chapters` | `List[CodexChapter]` | Table of contents entries (`title`, `page`), detected from heading blocks. |
 | `seo` | `CodexSEO` | Nested SEO optimization fields. |
+| `warnings` | `List[str]` | Problems found while parsing, as `"code: message"` strings (for example `no_text_layer: ...` for scanned pages, `image_skipped: ...`). Omitted when empty. |
 
 ### `CodexSEO`
 Crawler-specific metadata.
@@ -49,11 +50,28 @@ The atomic unit of content.
 | Property | Type | Description |
 | :--- | :--- | :--- |
 | `id` | `UUID` | Unique identifier (V4). |
-| `type` | `CodexBlockType` | Enum: `h1`, `h2`, `h3`, `p`, `image`, `widget`. The parser currently emits only text blocks (`h1`-`h3`, `p`); image extraction is not implemented yet. |
-| `content` | `str` | The raw text or asset reference. |
+| `type` | `CodexBlockType` | Enum: `h1`-`h6`, `p`, `li`, `caption`, `image`, `widget`. The v2 parser emits all of these except `widget`; the legacy v1 parser emits only `h1`-`h3` and `p`. |
+| `content` | `str` | Block text with inline markdown (`**bold**`, `*italic*`). For `image` blocks, the same text as `alt`. |
 | `page` | `int` | 1-based source PDF page number. |
 | `style` | `CodexStyle` | Specialized style model. |
 | `bbox` | `CodexBBox` | Physical coordinates `(x0, y0, x1, y1)`. |
+| `level` | `1`-`6` \| omitted | Headings only: explicit level overriding the one implied by `type`. |
+| `list` | `CodexListInfo` \| omitted | `li` blocks only: list membership and nesting (see below). |
+| `src` | `str` \| omitted | `image` blocks only: image path relative to the manifest, `assets/<id>.webp`. |
+| `alt` | `str` \| omitted | `image` blocks only: alternative text (may be empty). |
+| `aspect_ratio` | `float > 0` \| omitted | `image` blocks only: width / height, so the reader can reserve space before the image loads. |
+| `properties` | `object` \| omitted | `widget` blocks only: free-form widget configuration (e.g. `widget_type`, `video_id`). |
+
+Optional fields are omitted from the JSON when unset, so text-only manifests stay compact.
+
+### `CodexListInfo`
+List membership of an `li` block. Consecutive `li` blocks with the same `list_id` form one list; `depth` nests items. The printed marker (bullet, number) is not stored: the reader renders native `<ul>`/`<ol>` markers.
+
+| Property | Type | Description |
+| :--- | :--- | :--- |
+| `ordered` | `bool` | Numbered (`<ol>`) or bulleted (`<ul>`) list. |
+| `list_id` | `int >= 0` | Identifier shared by the items of one list. |
+| `depth` | `int` 0-8 | Nesting level, 0 = top level (default 0). |
 
 ### `CodexStyle`
 A specialized model for CSS-like attributes to minimize memory footprint.
@@ -70,12 +88,14 @@ A specialized model for CSS-like attributes to minimize memory footprint.
 
 ## 3. Data Extraction Pipeline
 
-### Streaming Extraction
-To handle large PDF files without memory exhaustion, the engine uses a **generator-based extraction layer** (`extractor.py`).
+The default parser is the staged **v2 pipeline** in `engine/codex_engine/pipeline/`: extract → furniture → layout → structure → [optional AI enhancer] → assemble. The intermediate data contract between the stages is defined in `engine/codex_engine/pipeline/ir.py`; the mapping to the manifest is described in `pipeline/assemble.py`. Pages without a text layer (scanned PDFs) are detected and reported in `meta.warnings` (`no_text_layer`); OCR is not supported yet.
+
+### Legacy v1 parser: streaming extraction
+The legacy v1 parser (`--pipeline v1`) uses a **generator-based extraction layer** (`extractor.py`).
 
 1. **Metadata Yield**: The stream starts by yielding the PDF's internal metadata (Title, Author).
 2. **Span Yielding**: Individual text spans are transformed into the internal Codex format and yielded page-by-page.
-3. **Current limitation**: the CLI (`codex_engine.main`) still collects all spans into memory before classification, because base font size is computed over the whole document. The streaming extractor makes incremental processing possible, but it is not used that way yet.
+3. **Current limitation**: the v1 CLI path still collects all spans into memory before classification, because base font size is computed over the whole document.
 
 ## 4. Performance Optimizations
 

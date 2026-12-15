@@ -25,6 +25,7 @@ The command always exits 0. It produces a report and does not fail builds. Scori
 | `expected/<id>.json` | Ground truth for labelled documents. |
 | `generate.py` | Deterministic generator that writes each synthetic PDF and its expected JSON from a single spec. |
 | `BASELINE.md` | Recorded baseline scores. |
+| `thresholds.json` | Minimum MEAN metrics per set for the CI quality gate (`scripts/check_scores.py`). |
 
 Regenerate the synthetic set (byte-stable: running it twice yields identical files):
 
@@ -243,3 +244,16 @@ Each expected file's `notes` field restates the convention for that document.
 `BASELINE.md` records scores for the parser at a given commit. Work on heuristics that happens on
 another branch (Phase 0 runs in parallel) may shift these numbers once merged. Re-run
 `./dev score` after merging, and record a new baseline rather than comparing across branches.
+
+## Quality gate
+
+`scripts/check_scores.py` scores the gold and holdout sets with the v2 parser (no private
+documents) and fails when a MEAN metric drops below its minimum in `thresholds.json`, or when a
+document crashes. CI runs it in the `quality` job. The minimums sit about 0.02 below the Phase 1
+results and never below the acceptance targets stored in the same file. Raise them when the
+parser improves.
+
+```
+PYTHONPATH=engine venv/bin/python scripts/check_scores.py                # gold + holdout
+PYTHONPATH=engine venv/bin/python scripts/check_scores.py --set holdout
+```

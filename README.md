@@ -4,18 +4,36 @@ Project Codex converts static PDFs into reflowable, SEO-friendly web books that 
 
 It is aimed at authors and small publishers who have a book or guide as a PDF and want a readable, indexable web version, and at developers who want to self-host that pipeline.
 
-> **Status: pre-alpha, under active revamp.** The pipeline works end to end, but output quality is limited. Reflow quality (heading detection, paragraph joining, layout handling) is being rebuilt, and data formats, APIs and the admin UI may change without notice. Not recommended for production use yet.
+> **Status: pre-alpha, under active revamp.** The pipeline works end to end. The parser was rebuilt in Phase 1 as a staged pipeline ("v2", now the default), but it has only been measured on synthetic test sets so far. Data formats, APIs and the admin UI may change without notice. Not recommended for production use yet.
 
 ## What it does today
 
-- Parses a text-based PDF with PyMuPDF and classifies text into headings (`h1`-`h3`) and paragraphs using font-size heuristics.
-- Produces a JSON **Codex Manifest** (metadata, table of contents, ordered content blocks, basic styles).
+- Parses a text-based PDF with PyMuPDF into reflowable blocks: whole paragraphs, headings (`h1`-`h6`), list items (ordered, bulleted, nested), captions and images, in reading order (multi-column layouts included), with running headers, footers and page numbers removed.
+- Produces a JSON **Codex Manifest** (metadata, table of contents, ordered content blocks, image assets, parser warnings).
 - Renders the manifest with an Astro + React reader that is installable as a PWA.
 - Stores books and manifests in Supabase (Postgres with Row Level Security, plus Storage for uploaded PDFs).
 - Supports SEO metadata (title, description, keywords) that is synced from the `books` table into the manifest.
 - Supports one interactive widget: a YouTube embed.
 
-Not implemented yet: image extraction from PDFs, other widget types, and one-click PWA export from the admin UI (export is a CLI step today).
+Not implemented yet: OCR for scanned PDFs (see below), other widget types, and one-click PWA export from the admin UI (export is a CLI step today).
+
+## How the parser works
+
+The default parser ("v2") is a pipeline of separately tested stages in [`engine/codex_engine/pipeline/`](engine/codex_engine/pipeline/). The data passed between them is defined in [`pipeline/ir.py`](engine/codex_engine/pipeline/ir.py).
+
+1. **extract**: reads the PDF's text layer character by character and rebuilds visual lines (word spacing, drop caps, duplicate draws, zero-width characters), plus page images re-encoded as WebP.
+2. **furniture**: removes running headers, footers and page numbers.
+3. **layout**: detects columns and sidebars and puts lines into reading order.
+4. **structure**: joins lines into paragraphs (including across pages and columns, with line-end hyphens repaired) and classifies headings, list items and captions.
+5. **assemble**: maps the blocks to the Codex Manifest and collects the image files.
+
+An optional AI enhancer stage can run between structure and assemble; it is off by default (see below). The legacy line-per-block parser ("v1") is still available with `--pipeline v1` or `CODEX_PIPELINE=v1`.
+
+**Scanned PDFs:** pages without a text layer (scanned or outlined text) are detected and reported in the manifest's `meta.warnings` (`no_text_layer: ...`). OCR is not supported yet, so their text is not recovered.
+
+### AI enhancer (optional, off by default)
+
+`--enhance anthropic` asks an Anthropic Claude model to fix structural mistakes (split paragraphs, missed headings or list items, leftover running heads). The model only returns operations on existing blocks and cannot change the text. It is **off by default**: block text is sent to Anthropic only when you enable it, using your own `ANTHROPIC_API_KEY`. The hosted parse workflow does not use it. `--enhance simulated` is an offline stand-in for testing. Privacy, cost and the planned per-book opt-in are described in [`docs/ai_enhancer.md`](docs/ai_enhancer.md).
 
 ## Architecture
 
@@ -40,11 +58,11 @@ Components:
 
 | Path | What it is |
 | :--- | :--- |
-| `engine/` | Python parser (`codex_engine`): extraction, heuristics, Pydantic manifest models, Typer CLI. |
+| `engine/` | Python parser (`codex_engine`): the staged v2 pipeline, the legacy v1 parser, Pydantic manifest models, Typer CLI, and the gold/holdout scoring sets. |
 | `reader/` | Astro 6 + React reader and PWA shell. See [`reader/README.md`](reader/README.md). |
 | `admin/` | Flutter web admin dashboard for uploading and editing books. Scheduled to be replaced by a React editor. |
 | `supabase/` | Database migrations, storage policies, and the `trigger-parser` Edge Function. |
-| `.github/workflows/` | `parse.yml` (parser worker) and `ci.yml` (tests, contract check, reader build). |
+| `.github/workflows/` | `parse.yml` (parser worker) and `ci.yml` (tests, contract check, parser quality gate, reader build). |
 | `scripts/` | Export packaging, manifest sync, type generation and helper scripts. |
 | `docs/` | Technical documentation. Historical planning notes are in [`docs/archive/`](docs/archive/README.md). |
 
@@ -55,8 +73,9 @@ Prerequisites: Python 3.12+, Node.js 22.12+, and (only for the admin app) Flutte
 Everything goes through the `./dev` CLI at the repo root. It creates a `venv/` and installs `engine/requirements.txt` on first use.
 
 ```bash
-# 1. Parse a PDF into a manifest (defaults to ./manifest.json)
+# 1. Parse a PDF into a manifest (defaults to ./manifest.json; images go to ./assets/)
 ./dev parse path/to/book.pdf manifest.json
+#    options: --pipeline v1 (legacy parser), --enhance simulated|anthropic (see above)
 
 # 2. Read it locally: copies ./manifest.json to the gitignored reader/src/fixtures/local_manifest.json
 #    and starts Astro on http://localhost:4321 (without a manifest it shows a synthetic sample book)
@@ -72,10 +91,22 @@ Everything goes through the `./dev` CLI at the repo root. It creates a `venv/` a
 ./dev admin
 ```
 
-Commands being added in the current stabilization pass:
+### Measuring parser quality
 
-- `./dev score`: runs the parser against a gold set of PDFs and reports quality metrics.
-- `python scripts/gen_types.py`: regenerates the reader's TypeScript types from the Python manifest models. `python scripts/gen_types.py --check` verifies they are in sync (CI runs this).
+`./dev score` converts the gold set of synthetic PDFs (`engine/gold/`) and reports text, segmentation, heading, list, image and reading-order scores per document and as a `MEAN` row. See [`engine/gold/README.md`](engine/gold/README.md).
+
+```bash
+./dev score                       # gold set, default parser (v2), plus any local private PDFs
+./dev score --no-private          # committed documents only
+./dev score --set holdout         # the holdout set (harder documents not used for tuning)
+./dev score --pipeline v1         # score the legacy parser
+./dev score --enhance simulated   # with the AI enhancer stage (anthropic sends text to the API)
+./dev score --json > score.json   # machine-readable report
+```
+
+**Quality gate:** `python scripts/check_scores.py` scores the gold and holdout sets with v2 and fails if any `MEAN` metric falls below its minimum in [`engine/gold/thresholds.json`](engine/gold/thresholds.json). CI runs it on every push (`quality` job). Recorded results are in [`engine/gold/BASELINE.md`](engine/gold/BASELINE.md) and [`engine/gold/holdout/BASELINE.md`](engine/gold/holdout/BASELINE.md).
+
+Other checks: `python scripts/gen_types.py --check` verifies that the reader's TypeScript types match the Python manifest models, and `python scripts/make_reader_fixture.py --check` that the reader's sample book is up to date (run both with `PYTHONPATH=engine`).
 
 Running the engine tests without `./dev`:
 
@@ -104,7 +135,7 @@ To run the full upload → parse → preview flow you need your own:
 
 1. **Supabase project**: apply `supabase/migrations/` (for example with `supabase db push`) and deploy `supabase/functions/trigger-parser`.
 2. **Edge Function secrets**: `GITHUB_PAT`, `GITHUB_OWNER` and `GITHUB_REPO`, so the function can send a `repository_dispatch` event to your fork.
-3. **GitHub Actions secrets** on your fork, used by `parse.yml`: `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` and `SUPABASE_ACCESS_TOKEN`.
+3. **GitHub Actions secrets** on your fork, used by `parse.yml`: `NEXT_PUBLIC_SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`. The optional repository variable `CODEX_PIPELINE` selects the parser (default `v2`).
 4. **Local `.env`**: copy `.env.example` and fill in your project's values. Note that `./dev admin` currently reads `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY`, while `.env.example` lists `SUPABASE_URL` / `SUPABASE_ANON_KEY`; set the `NEXT_PUBLIC_*` names too until this is unified. Never commit `.env`, and never expose the service-role key to the browser.
 
 The manifest format is documented in [`docs/codex_specification.md`](docs/codex_specification.md); the generated JSON Schema at `reader/src/types/codex.schema.json` is authoritative. The database is described in [`docs/database_schema.md`](docs/database_schema.md).

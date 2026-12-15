@@ -1,5 +1,52 @@
 # Holdout-set baseline
 
+> This set is scored by the orchestrator at the end of a phase, never while parser work is in
+> progress. Compare a phase-end score with the gold-set score of the same commit. If the gold
+> score improves and this one does not, the parser is overfitting. See "Holdout set" in
+> `../README.md`.
+
+## v2 (Phase 1 final)
+
+- **Date:** 2026-12-15
+- **Commit measured:** `078a555` (branch `worktree-agent-ac3522f2dbe2b1f39`, based on `revamp/phase-1` at `0da4efe`; v2 is the default parser)
+- **Command:** `./dev score --set holdout` (pipeline v2, the default)
+
+MEAN row:
+
+```
+| MEAN (labelled) | 12 docs |  | 0.999 (1.000/0.998) | 0.957 (0.931/1.000) | 0.978 | 1.000 | 1.000 | 0.991 | crashed 0, missing 0 |
+```
+
+Full output:
+
+```
+pipeline: v2
+set: holdout
+| doc | status | blocks exp/out | text F1 (R/P) | seg F1 (P/R) | head F1 (P/R) | list F1 | img F1 | order | flags |
+|---|---|---|---|---|---|---|---|---|---|
+| ho01_spanish_prose | scored | 11/11 | 1.000 (1.000/1.000) | 1.000 (1.000/1.000) | 1.000 (1.000/1.000) | - | - | 1.000 | heading_share>30%, raw_text_recall<98% |
+| ho02_gdocs_recipe | scored | 21/21 | 1.000 (1.000/1.000) | 1.000 (1.000/1.000) | 1.000 (1.000/1.000) | 1.000 | - | 1.000 | raw_text_recall<98% |
+| ho03_newsletter | scored | 24/25 | 0.993 (1.000/0.986) | 1.000 (1.000/1.000) | 0.933 (0.875/1.000) | - | 1.000 | 1.000 | heading_share>30% |
+| ho04_mixed_columns | scored | 13/13 | 1.000 (1.000/1.000) | 1.000 (1.000/1.000) | 1.000 (1.000/1.000) | - | - | 1.000 |  |
+| ho05_sidebar | scored | 15/15 | 1.000 (1.000/1.000) | 1.000 (1.000/1.000) | 1.000 (1.000/1.000) | 1.000 | - | 1.000 |  |
+| ho06_footnotes | scored | 9/9 | 1.000 (1.000/1.000) | 1.000 (1.000/1.000) | 1.000 (1.000/1.000) | - | - | 1.000 |  |
+| ho07_drop_cap | scored | 7/9 | 1.000 (1.000/1.000) | 0.857 (0.750/1.000) | 1.000 (1.000/1.000) | - | - | 1.000 | raw_text_recall<98% |
+| ho08_nested_lists | scored | 14/14 | 1.000 (1.000/1.000) | 1.000 (1.000/1.000) | 1.000 (1.000/1.000) | 1.000 | - | 1.000 | raw_text_recall<98% |
+| ho09_numbered_headings | scored | 13/13 | 1.000 (1.000/1.000) | 1.000 (1.000/1.000) | 1.000 (1.000/1.000) | - | - | 1.000 | heading_share>30% |
+| ho10_title_page | scored | 12/15 | 0.994 (1.000/0.989) | 0.957 (0.917/1.000) | 0.800 (0.667/1.000) | - | - | 1.000 | raw_text_recall<98% |
+| ho11_image_grid | scored | 9/9 | 1.000 (1.000/1.000) | 1.000 (1.000/1.000) | 1.000 (1.000/1.000) | - | 1.000 | 1.000 |  |
+| ho12_justified_columns | scored | 8/14 | 1.000 (1.000/1.000) | 0.667 (0.500/1.000) | 1.000 (1.000/1.000) | - | - | 0.893 |  |
+| MEAN (labelled) | 12 docs |  | 0.999 (1.000/0.998) | 0.957 (0.931/1.000) | 0.978 | 1.000 | 1.000 | 0.991 | crashed 0, missing 0 |
+
+Legend: text = word-multiset F1 (recall/precision); seg = block-boundary F1 (precision/recall); head = heading F1 with level (precision/recall); order = share of block pairs in correct order. See engine/gold/README.md.
+```
+
+Remaining gaps: `ho12_justified_columns` (segmentation 0.667, order 0.893), `ho07_drop_cap`
+(segmentation 0.857), `ho10_title_page` (headings 0.800) and `ho03_newsletter` (headings 0.933).
+`scripts/check_scores.py` fails CI below the minimums in `../thresholds.json`.
+
+## Phase 1 starting point
+
 - **Date:** 2026-12-15
 - **Commit measured:** `3fbf33387e5afe7739e94b63062cf753d91e1eda` (branch
   `worktree-agent-a28a0c004a1076396`, based on `revamp/phase-1` at `e7a6802`). The v2 stages at
@@ -7,12 +54,7 @@
 - **Commands:** `./dev score --set holdout --pipeline v1` and `./dev score --set holdout --pipeline v2`
 - **Private PDFs:** none. Private documents are never part of the holdout set.
 
-> This set is scored by the orchestrator at the end of a phase, never while parser work is in
-> progress. Compare a phase-end score with the gold-set score of the same commit. If the gold
-> score improves and this one does not, the parser is overfitting. See "Holdout set" in
-> `../README.md`.
-
-## v1 (legacy parser)
+### v1 (legacy parser)
 
 ```
 pipeline: v1
@@ -36,7 +78,7 @@ set: holdout
 Legend: text = word-multiset F1 (recall/precision); seg = block-boundary F1 (precision/recall); head = heading F1 with level (precision/recall); order = share of block pairs in correct order. See engine/gold/README.md.
 ```
 
-## v2 (skeleton stages at the base commit)
+### v2 (skeleton stages at the base commit)
 
 ```
 pipeline: v2
@@ -60,7 +102,7 @@ set: holdout
 Legend: text = word-multiset F1 (recall/precision); seg = block-boundary F1 (precision/recall); head = heading F1 with level (precision/recall); order = share of block pairs in correct order. See engine/gold/README.md.
 ```
 
-## Reading the baseline
+### Reading the starting-point baseline
 
 - **Segmentation stays line-per-block in both pipelines.** Mean seg F1 is 0.520 (v1) and
   0.539 (v2). Recall is close to 1, and precision is between 0.14 and 0.77.
