@@ -6,6 +6,9 @@
 //   3. The storage path must live under the caller's own user-id folder.
 //   4. The book is read with the CALLER's auth context (RLS applies) and must
 //      be owned by the caller and reference exactly that storage path.
+//   5. public.request_parse() (caller's context) enforces the per-book
+//      cooldown and per-user daily cap and requeues the book; rate-limited
+//      calls get HTTP 429.
 //   Only then is the repository_dispatch sent. Clients receive generic error
 //   messages; details are logged server-side only.
 //
@@ -23,6 +26,7 @@
 
 import { createClient } from "npm:@supabase/supabase-js@2";
 import {
+  classifyRequestParseError,
   corsHeaders,
   isAuthorizedDispatch,
   isOriginAllowed,
@@ -132,7 +136,34 @@ Deno.serve(async (req) => {
       return json(404, { error: "Not found" }, cors);
     }
 
-    // --- 4. Dispatch the workflow ----------------------------------------
+    // --- 4. Rate limit + requeue (DB, caller's context) ------------------
+    // request_parse() re-checks ownership, enforces the per-book cooldown and
+    // per-user daily cap, records the request and sets status=processing.
+    // It is the only way a user can (re)queue a book.
+    const { data: allowed, error: rpcError } = await supabase.rpc(
+      "request_parse",
+      { p_book_id: request.bookId },
+    );
+    if (rpcError) {
+      const outcome = classifyRequestParseError(rpcError.code);
+      if (outcome === "rate_limited") {
+        return json(429, { error: "Too many requests, try again later" }, cors);
+      }
+      if (outcome === "not_found") {
+        return json(404, { error: "Not found" }, cors);
+      }
+      if (outcome === "unauthorized") {
+        return json(401, { error: "Unauthorized" }, cors);
+      }
+      console.error("trigger-parser: request_parse failed", rpcError.code);
+      return json(500, { error: "Internal error" }, cors);
+    }
+    if (allowed !== true) {
+      console.error("trigger-parser: request_parse returned a non-true value");
+      return json(500, { error: "Internal error" }, cors);
+    }
+
+    // --- 5. Dispatch the workflow ----------------------------------------
     const dispatchUrl =
       `https://api.github.com/repos/${encodeURIComponent(GITHUB_OWNER)}/${
         encodeURIComponent(GITHUB_REPO)

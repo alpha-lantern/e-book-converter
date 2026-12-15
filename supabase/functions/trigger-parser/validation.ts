@@ -96,6 +96,36 @@ export function isAuthorizedDispatch(
   );
 }
 
+// ------------------------------------------------------- request_parse ----
+
+export type RequestParseOutcome =
+  | "rate_limited"
+  | "not_found"
+  | "unauthorized"
+  | "error";
+
+/**
+ * Map the SQLSTATE raised by public.request_parse() (see
+ * supabase/migrations/20261215000000_security_hardening.sql) to an outcome.
+ * PostgREST forwards "PTxxx" codes as the error code. 42501 (no EXECUTE
+ * privilege) only happens for non-authenticated roles.
+ */
+export function classifyRequestParseError(
+  code: string | null | undefined,
+): RequestParseOutcome {
+  switch (code) {
+    case "PT429":
+      return "rate_limited";
+    case "PT404":
+      return "not_found";
+    case "PT401":
+    case "42501":
+      return "unauthorized";
+    default:
+      return "error";
+  }
+}
+
 // ---------------------------------------------------------------- CORS ----
 
 /**
