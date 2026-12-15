@@ -6,6 +6,7 @@ e.g. a future AI enhancer pass) against hand-specified ground truth in ``engine/
 See ``engine/gold/README.md`` for the ground-truth format and metric definitions.
 
 Run:  ./dev score [--json] [--doc ID ...] [--no-private] [--set {gold,holdout}]
+                  [--pipeline {v1,v2}] [--enhance {none,simulated,anthropic}]
   or  PYTHONPATH=engine python -m codex_engine.scoring [--json]
 """
 from __future__ import annotations
@@ -506,7 +507,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--no-private", action="store_true",
                     help="skip documents auto-discovered in <gold-dir>/private/")
     ap.add_argument("--pipeline", choices=["v1", "v2"], default=None,
-                    help="parser pipeline to score (default: $CODEX_PIPELINE or v1)")
+                    help="parser pipeline to score (default: $CODEX_PIPELINE or v2)")
     ap.add_argument("--enhance", choices=["none", "simulated", "anthropic"], default="none",
                     help="optional AI enhancer stage (v2 only). 'anthropic' sends block text to the "
                          "Claude API (private/ docs too, unless --no-private) and needs ANTHROPIC_API_KEY "

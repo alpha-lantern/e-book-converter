@@ -19,13 +19,13 @@ PIPELINES = ("v1", "v2")
 
 
 def default_pipeline() -> str:
-    """Pipeline used when none is requested: $CODEX_PIPELINE, else "v1".
+    """Pipeline used when none is requested: $CODEX_PIPELINE, else "v2".
 
-    v1 is the legacy line-per-block parser; v2 is the staged pipeline in
-    codex_engine/pipeline/ (see pipeline/ir.py). The default switches to v2
-    once it beats v1 on the gold set.
+    v2 is the staged pipeline in codex_engine/pipeline/ (see pipeline/ir.py) and
+    the default since the end of Phase 1. v1 is the legacy line-per-block parser,
+    still selectable with ``--pipeline v1`` or CODEX_PIPELINE=v1.
     """
-    value = os.environ.get("CODEX_PIPELINE", "v1")
+    value = os.environ.get("CODEX_PIPELINE", "v2")
     if value not in PIPELINES:
         raise ValueError(f"CODEX_PIPELINE must be one of {PIPELINES}, got {value!r}")
     return value
@@ -35,7 +35,8 @@ def convert(pdf_path: Path, console: Optional[Console] = None, pipeline: Optiona
     """
     Runs the full PDF -> CodexManifest pipeline and returns the manifest.
 
-    ``pipeline`` selects "v1" (legacy) or "v2" (staged); default: default_pipeline().
+    ``pipeline`` selects "v2" (staged) or "v1" (legacy); default: default_pipeline(),
+    which is v2 unless $CODEX_PIPELINE says otherwise.
     v2 may also produce asset files (images); use convert_with_assets() to get them.
 
     Pure with respect to the filesystem (reads ``pdf_path`` only, writes nothing).
@@ -167,7 +168,7 @@ def parse(
     pdf_path: Path = typer.Argument(..., help="Path to the source PDF file", exists=True, dir_okay=False, readable=True),
     output: Optional[Path] = typer.Option(None, "--output", "-o", help="Path to save the generated JSON manifest"),
     pretty: bool = typer.Option(False, "--pretty", help="Pretty-print the JSON output"),
-    pipeline: Optional[str] = typer.Option(None, "--pipeline", help="Parser pipeline: v1 (legacy) or v2 (staged). Default: $CODEX_PIPELINE or v1."),
+    pipeline: Optional[str] = typer.Option(None, "--pipeline", help="Parser pipeline: v2 (staged) or v1 (legacy). Default: $CODEX_PIPELINE or v2."),
 ):
     """
     Parses a PDF file and generates a semantic Codex JSON manifest.

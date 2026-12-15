@@ -15,15 +15,7 @@
         "page": 1
       },
       {
-        "title": "Starting Small",
-        "page": 1
-      },
-      {
         "title": "Sharing the Load",
-        "page": 2
-      },
-      {
-        "title": "Weekly Reviews",
         "page": 2
       }
     ],
@@ -43,7 +35,7 @@
     {
       "id": "8d8bb5e4-bd0e-53a2-88c6-1ebe8bd4cfa0",
       "type": "h1",
-      "content": "**Running a Calm Household**",
+      "content": "Running a Calm Household",
       "page": 1,
       "style": {
         "font_size": 24.0,
@@ -67,7 +59,7 @@
     {
       "id": "79225ed9-cd01-52d3-816f-d98ff2aefea1",
       "type": "p",
-      "content": "The dog insisted on a walk at precisely the moment dinner",
+      "content": "The dog insisted on a walk at precisely the moment dinner reached the table. The children learned to sort recycling by colour long before they could read the labels. A long weekend gave everyone a chance to rest without any plans at all.",
       "page": 1,
       "style": {
         "font_size": 11.0,
@@ -84,86 +76,14 @@
       "bbox": {
         "x0": 50.0,
         "y0": 112.97499084472656,
-        "x1": 333.678955078125,
-        "y1": 128.0889892578125
-      }
-    },
-    {
-      "id": "e675b2f0-3382-5002-aa76-b65800d09b02",
-      "type": "p",
-      "content": "reached the table. The children learned to sort recycling by colour",
-      "page": 1,
-      "style": {
-        "font_size": 11.0,
-        "font_weight": null,
-        "line_height": null,
-        "color": null,
-        "text_align": null,
-        "margin_top": null,
-        "margin_bottom": null,
-        "font_family": null,
-        "text_decoration": null,
-        "font_style": null
-      },
-      "bbox": {
-        "x0": 50.0,
-        "y0": 127.82499694824219,
         "x1": 369.1429138183594,
-        "y1": 142.93899536132812
-      }
-    },
-    {
-      "id": "e65c2ddd-e0cd-5821-b86c-a39d387892d8",
-      "type": "p",
-      "content": "long before they could read the labels. A long weekend gave",
-      "page": 1,
-      "style": {
-        "font_size": 11.0,
-        "font_weight": null,
-        "line_height": null,
-        "color": null,
-        "text_align": null,
-        "margin_top": null,
-        "margin_bottom": null,
-        "font_family": null,
-        "text_decoration": null,
-        "font_style": null
-      },
-      "bbox": {
-        "x0": 50.0,
-        "y0": 142.6750030517578,
-        "x1": 344.7229309082031,
-        "y1": 157.78900146484375
-      }
-    },
-    {
-      "id": "aac07d69-007f-59cb-a626-cd0232c756b7",
-      "type": "p",
-      "content": "everyone a chance to rest without any plans at all.",
-      "page": 1,
-      "style": {
-        "font_size": 11.0,
-        "font_weight": null,
-        "line_height": null,
-        "color": null,
-        "text_align": null,
-        "margin_top": null,
-        "margin_bottom": null,
-        "font_family": null,
-        "text_decoration": null,
-        "font_style": null
-      },
-      "bbox": {
-        "x0": 50.0,
-        "y0": 157.52500915527344,
-        "x1": 293.9579772949219,
         "y1": 172.63900756835938
       }
     },
     {
-      "id": "43b96428-5167-5cb3-a873-f0d8ab866678",
+      "id": "e675b2f0-3382-5002-aa76-b65800d09b02",
       "type": "h2",
-      "content": "**Why Routines Matter**",
+      "content": "Why Routines Matter",
       "page": 1,
       "style": {
         "font_size": 18.0,
@@ -185,9 +105,9 @@
       }
     },
     {
-      "id": "76619fee-ece6-5cd2-8e30-f62b5b0d36ff",
+      "id": "e65c2ddd-e0cd-5821-b86c-a39d387892d8",
       "type": "p",
-      "content": "Small routines, repeated often, tend to outlast ambitious plans",
+      "content": "Small routines, repeated often, tend to outlast ambitious plans written in a single burst of energy. The vegetable garden produced more courgettes than anyone could reasonably eat. The laundry basket in the hallway served as a quiet signal that the week was running late. Neighbours exchanged surplus jam, eggs and gossip over the garden fence.",
       "page": 1,
       "style": {
         "font_size": 11.0,
@@ -204,134 +124,14 @@
       "bbox": {
         "x0": 50.0,
         "y0": 221.97499084472656,
-        "x1": 351.43292236328125,
-        "y1": 237.0889892578125
-      }
-    },
-    {
-      "id": "186bcff6-7c5a-5895-8a14-a811ce09d510",
-      "type": "p",
-      "content": "written in a single burst of energy. The vegetable garden",
-      "page": 1,
-      "style": {
-        "font_size": 11.0,
-        "font_weight": null,
-        "line_height": null,
-        "color": null,
-        "text_align": null,
-        "margin_top": null,
-        "margin_bottom": null,
-        "font_family": null,
-        "text_decoration": null,
-        "font_style": null
-      },
-      "bbox": {
-        "x0": 50.0,
-        "y0": 236.8249969482422,
-        "x1": 324.52691650390625,
-        "y1": 251.93899536132812
-      }
-    },
-    {
-      "id": "9e344347-2616-5b93-898b-b62a79b1b2a8",
-      "type": "p",
-      "content": "produced more courgettes than anyone could reasonably eat.",
-      "page": 1,
-      "style": {
-        "font_size": 11.0,
-        "font_weight": null,
-        "line_height": null,
-        "color": null,
-        "text_align": null,
-        "margin_top": null,
-        "margin_bottom": null,
-        "font_family": null,
-        "text_decoration": null,
-        "font_style": null
-      },
-      "bbox": {
-        "x0": 50.0,
-        "y0": 251.6750030517578,
-        "x1": 349.60693359375,
-        "y1": 266.78900146484375
-      }
-    },
-    {
-      "id": "82b042a6-14da-5758-aee1-e703b9f74bdd",
-      "type": "p",
-      "content": "The laundry basket in the hallway served as a quiet signal that",
-      "page": 1,
-      "style": {
-        "font_size": 11.0,
-        "font_weight": null,
-        "line_height": null,
-        "color": null,
-        "text_align": null,
-        "margin_top": null,
-        "margin_bottom": null,
-        "font_family": null,
-        "text_decoration": null,
-        "font_style": null
-      },
-      "bbox": {
-        "x0": 50.0,
-        "y0": 266.5249938964844,
-        "x1": 353.2590026855469,
-        "y1": 281.6390075683594
-      }
-    },
-    {
-      "id": "1a65dd5a-8387-5c4d-a366-2547c09d65f7",
-      "type": "p",
-      "content": "the week was running late. Neighbours exchanged surplus jam,",
-      "page": 1,
-      "style": {
-        "font_size": 11.0,
-        "font_weight": null,
-        "line_height": null,
-        "color": null,
-        "text_align": null,
-        "margin_top": null,
-        "margin_bottom": null,
-        "font_family": null,
-        "text_decoration": null,
-        "font_style": null
-      },
-      "bbox": {
-        "x0": 50.0,
-        "y0": 281.375,
         "x1": 358.7479248046875,
-        "y1": 296.489013671875
-      }
-    },
-    {
-      "id": "4ec4211f-3f89-56c0-a3ba-83edea1f4d46",
-      "type": "p",
-      "content": "eggs and gossip over the garden fence.",
-      "page": 1,
-      "style": {
-        "font_size": 11.0,
-        "font_weight": null,
-        "line_height": null,
-        "color": null,
-        "text_align": null,
-        "margin_top": null,
-        "margin_bottom": null,
-        "font_family": null,
-        "text_decoration": null,
-        "font_style": null
-      },
-      "bbox": {
-        "x0": 50.0,
-        "y0": 296.2249755859375,
-        "x1": 243.22593688964844,
         "y1": 311.3389892578125
       }
     },
     {
-      "id": "b3b06f76-c605-5aaa-8856-5a8c99d0e51a",
+      "id": "aac07d69-007f-59cb-a626-cd0232c756b7",
       "type": "p",
-      "content": "The basement flooded once, and since then everything has been",
+      "content": "The basement flooded once, and since then everything has been stored on shelves. A shared list only works when everyone trusts that it reflects reality. Moving house revealed boxes that had remained sealed since the previous move.",
       "page": 1,
       "style": {
         "font_size": 11.0,
@@ -349,85 +149,13 @@
         "x0": 50.0,
         "y0": 316.5749816894531,
         "x1": 366.1289367675781,
-        "y1": 331.6889953613281
-      }
-    },
-    {
-      "id": "822f19c2-bca6-5ac4-a39a-13a829d39c3c",
-      "type": "p",
-      "content": "stored on shelves. A shared list only works when everyone trusts",
-      "page": 1,
-      "style": {
-        "font_size": 11.0,
-        "font_weight": null,
-        "line_height": null,
-        "color": null,
-        "text_align": null,
-        "margin_top": null,
-        "margin_bottom": null,
-        "font_family": null,
-        "text_decoration": null,
-        "font_style": null
-      },
-      "bbox": {
-        "x0": 50.0,
-        "y0": 331.42498779296875,
-        "x1": 365.4579772949219,
-        "y1": 346.53900146484375
-      }
-    },
-    {
-      "id": "b2067198-d6a2-5752-a033-a58d6b32467c",
-      "type": "p",
-      "content": "that it reflects reality. Moving house revealed boxes that had",
-      "page": 1,
-      "style": {
-        "font_size": 11.0,
-        "font_weight": null,
-        "line_height": null,
-        "color": null,
-        "text_align": null,
-        "margin_top": null,
-        "margin_bottom": null,
-        "font_family": null,
-        "text_decoration": null,
-        "font_style": null
-      },
-      "bbox": {
-        "x0": 50.0,
-        "y0": 346.2749938964844,
-        "x1": 342.864013671875,
-        "y1": 361.3890075683594
-      }
-    },
-    {
-      "id": "cfa148c6-29a1-52a6-8b9d-1bf9b2cdb469",
-      "type": "p",
-      "content": "remained sealed since the previous move.",
-      "page": 1,
-      "style": {
-        "font_size": 11.0,
-        "font_weight": null,
-        "line_height": null,
-        "color": null,
-        "text_align": null,
-        "margin_top": null,
-        "margin_bottom": null,
-        "font_family": null,
-        "text_decoration": null,
-        "font_style": null
-      },
-      "bbox": {
-        "x0": 50.0,
-        "y0": 361.125,
-        "x1": 256.0299377441406,
         "y1": 376.239013671875
       }
     },
     {
-      "id": "0648d9df-7e50-5ba9-ab17-b90cb1b3a1f4",
+      "id": "43b96428-5167-5cb3-a873-f0d8ab866678",
       "type": "h3",
-      "content": "**Starting Small**",
+      "content": "Starting Small",
       "page": 1,
       "style": {
         "font_size": 14.0,
@@ -449,9 +177,9 @@
       }
     },
     {
-      "id": "13d8e448-6dff-5766-a366-aa1b47769cd4",
+      "id": "76619fee-ece6-5cd2-8e30-f62b5b0d36ff",
       "type": "p",
-      "content": "A neighbour offered to water the plants while the family travelled",
+      "content": "A neighbour offered to water the plants while the family travelled to the coast. The old recipe book was stained with flour, tomato sauce and decades of careful annotations. Doctor appointments, dentist visits and vaccination dates all lived in different apps.",
       "page": 1,
       "style": {
         "font_size": 11.0,
@@ -468,86 +196,14 @@
       "bbox": {
         "x0": 50.0,
         "y0": 415.7749938964844,
-        "x1": 362.4219055175781,
-        "y1": 430.8890075683594
-      }
-    },
-    {
-      "id": "b7679728-9a00-51af-9ff7-534ebf76342e",
-      "type": "p",
-      "content": "to the coast. The old recipe book was stained with flour, tomato",
-      "page": 1,
-      "style": {
-        "font_size": 11.0,
-        "font_weight": null,
-        "line_height": null,
-        "color": null,
-        "text_align": null,
-        "margin_top": null,
-        "margin_bottom": null,
-        "font_family": null,
-        "text_decoration": null,
-        "font_style": null
-      },
-      "bbox": {
-        "x0": 50.0,
-        "y0": 430.625,
-        "x1": 357.5379943847656,
-        "y1": 445.739013671875
-      }
-    },
-    {
-      "id": "ad2e7a70-74df-53c7-a15d-b676c92aebc5",
-      "type": "p",
-      "content": "sauce and decades of careful annotations. Doctor appointments,",
-      "page": 1,
-      "style": {
-        "font_size": 11.0,
-        "font_weight": null,
-        "line_height": null,
-        "color": null,
-        "text_align": null,
-        "margin_top": null,
-        "margin_bottom": null,
-        "font_family": null,
-        "text_decoration": null,
-        "font_style": null
-      },
-      "bbox": {
-        "x0": 50.0,
-        "y0": 445.4749755859375,
         "x1": 364.2809753417969,
-        "y1": 460.5889892578125
-      }
-    },
-    {
-      "id": "acd5e549-c3de-5119-bffc-88688fc48b39",
-      "type": "p",
-      "content": "dentist visits and vaccination dates all lived in different apps.",
-      "page": 1,
-      "style": {
-        "font_size": 11.0,
-        "font_weight": null,
-        "line_height": null,
-        "color": null,
-        "text_align": null,
-        "margin_top": null,
-        "margin_bottom": null,
-        "font_family": null,
-        "text_decoration": null,
-        "font_style": null
-      },
-      "bbox": {
-        "x0": 50.0,
-        "y0": 460.3249816894531,
-        "x1": 343.4690246582031,
         "y1": 475.4389953613281
       }
     },
     {
-      "id": "92be8c82-9da7-59cb-a8c7-1d6b05272b5e",
+      "id": "186bcff6-7c5a-5895-8a14-a811ce09d510",
       "type": "h2",
-      "content": "**Sharing the Load**",
+      "content": "Sharing the Load",
       "page": 2,
       "style": {
         "font_size": 18.0,
@@ -569,9 +225,9 @@
       }
     },
     {
-      "id": "b7ba6d35-41bc-5d2f-9e53-190842b7a1db",
+      "id": "9e344347-2616-5b93-898b-b62a79b1b2a8",
       "type": "p",
-      "content": "School holidays required a level of coordination usually reserved",
+      "content": "School holidays required a level of coordination usually reserved for airports. Nobody could explain why the spare keys were kept inside an empty biscuit tin. Morning light filled the narrow balcony where the herbs grew in mismatched clay pots. The cat claimed the warmest chair in the living room as soon as it was vacated.",
       "page": 2,
       "style": {
         "font_size": 11.0,
@@ -588,110 +244,14 @@
       "bbox": {
         "x0": 50.0,
         "y0": 87.47499084472656,
-        "x1": 363.63189697265625,
-        "y1": 102.5889892578125
-      }
-    },
-    {
-      "id": "9c10ba45-7908-51fa-a50a-59d8e090819a",
-      "type": "p",
-      "content": "for airports. Nobody could explain why the spare keys were kept",
-      "page": 2,
-      "style": {
-        "font_size": 11.0,
-        "font_weight": null,
-        "line_height": null,
-        "color": null,
-        "text_align": null,
-        "margin_top": null,
-        "margin_bottom": null,
-        "font_family": null,
-        "text_decoration": null,
-        "font_style": null
-      },
-      "bbox": {
-        "x0": 50.0,
-        "y0": 102.32499694824219,
-        "x1": 361.79498291015625,
-        "y1": 117.43899536132812
-      }
-    },
-    {
-      "id": "ec94191d-c44a-5400-85db-087326a4bdc3",
-      "type": "p",
-      "content": "inside an empty biscuit tin. Morning light filled the narrow balcony",
-      "page": 2,
-      "style": {
-        "font_size": 11.0,
-        "font_weight": null,
-        "line_height": null,
-        "color": null,
-        "text_align": null,
-        "margin_top": null,
-        "margin_bottom": null,
-        "font_family": null,
-        "text_decoration": null,
-        "font_style": null
-      },
-      "bbox": {
-        "x0": 50.0,
-        "y0": 117.17500305175781,
         "x1": 366.6789245605469,
-        "y1": 132.28900146484375
-      }
-    },
-    {
-      "id": "423e9132-b267-5768-8e12-b9be441e84dd",
-      "type": "p",
-      "content": "where the herbs grew in mismatched clay pots. The cat claimed",
-      "page": 2,
-      "style": {
-        "font_size": 11.0,
-        "font_weight": null,
-        "line_height": null,
-        "color": null,
-        "text_align": null,
-        "margin_top": null,
-        "margin_bottom": null,
-        "font_family": null,
-        "text_decoration": null,
-        "font_style": null
-      },
-      "bbox": {
-        "x0": 50.0,
-        "y0": 132.02500915527344,
-        "x1": 359.9469909667969,
-        "y1": 147.13900756835938
-      }
-    },
-    {
-      "id": "c52664d9-e234-56a5-848e-a4a05b73fcf2",
-      "type": "p",
-      "content": "the warmest chair in the living room as soon as it was vacated.",
-      "page": 2,
-      "style": {
-        "font_size": 11.0,
-        "font_weight": null,
-        "line_height": null,
-        "color": null,
-        "text_align": null,
-        "margin_top": null,
-        "margin_bottom": null,
-        "font_family": null,
-        "text_decoration": null,
-        "font_style": null
-      },
-      "bbox": {
-        "x0": 50.0,
-        "y0": 146.87501525878906,
-        "x1": 355.0630187988281,
         "y1": 161.989013671875
       }
     },
     {
-      "id": "3f6ed61f-3a21-5716-822b-81e066501f3c",
+      "id": "82b042a6-14da-5758-aee1-e703b9f74bdd",
       "type": "h3",
-      "content": "**Weekly Reviews**",
+      "content": "Weekly Reviews",
       "page": 2,
       "style": {
         "font_size": 14.0,
@@ -713,9 +273,9 @@
       }
     },
     {
-      "id": "548f4623-2090-5ed6-bcfc-80128d18957f",
+      "id": "1a65dd5a-8387-5c4d-a366-2547c09d65f7",
       "type": "p",
-      "content": "Visitors rarely noticed the clutter, yet it weighed on the people",
+      "content": "Visitors rarely noticed the clutter, yet it weighed on the people who lived there. The bicycle chain needed oil after every week of riding through puddles. Planning meals in advance meant fewer late-night trips to the corner shop.",
       "page": 2,
       "style": {
         "font_size": 11.0,
@@ -732,86 +292,14 @@
       "bbox": {
         "x0": 50.0,
         "y0": 201.52500915527344,
-        "x1": 349.5849914550781,
-        "y1": 216.63900756835938
-      }
-    },
-    {
-      "id": "17de4789-d77b-58ee-8007-ee00dcc9f356",
-      "type": "p",
-      "content": "who lived there. The bicycle chain needed oil after every week of",
-      "page": 2,
-      "style": {
-        "font_size": 11.0,
-        "font_weight": null,
-        "line_height": null,
-        "color": null,
-        "text_align": null,
-        "margin_top": null,
-        "margin_bottom": null,
-        "font_family": null,
-        "text_decoration": null,
-        "font_style": null
-      },
-      "bbox": {
-        "x0": 50.0,
-        "y0": 216.37501525878906,
         "x1": 364.8639831542969,
-        "y1": 231.489013671875
-      }
-    },
-    {
-      "id": "59069d9a-e32b-5bae-8fdc-7440b10f4076",
-      "type": "p",
-      "content": "riding through puddles. Planning meals in advance meant fewer",
-      "page": 2,
-      "style": {
-        "font_size": 11.0,
-        "font_weight": null,
-        "line_height": null,
-        "color": null,
-        "text_align": null,
-        "margin_top": null,
-        "margin_bottom": null,
-        "font_family": null,
-        "text_decoration": null,
-        "font_style": null
-      },
-      "bbox": {
-        "x0": 50.0,
-        "y0": 231.22499084472656,
-        "x1": 359.9799499511719,
-        "y1": 246.3389892578125
-      }
-    },
-    {
-      "id": "f94b81aa-fe82-5593-9c0c-ecdae6e2dbc3",
-      "type": "p",
-      "content": "late-night trips to the corner shop.",
-      "page": 2,
-      "style": {
-        "font_size": 11.0,
-        "font_weight": null,
-        "line_height": null,
-        "color": null,
-        "text_align": null,
-        "margin_top": null,
-        "margin_bottom": null,
-        "font_family": null,
-        "text_decoration": null,
-        "font_style": null
-      },
-      "bbox": {
-        "x0": 50.0,
-        "y0": 246.0749969482422,
-        "x1": 213.85595703125,
         "y1": 261.1889953613281
       }
     },
     {
-      "id": "c85bc7a4-b7f6-5848-bef0-3fffbda25f34",
+      "id": "4ec4211f-3f89-56c0-a3ba-83edea1f4d46",
       "type": "p",
-      "content": "A forgotten parcel waited at the post office for almost three",
+      "content": "A forgotten parcel waited at the post office for almost three weeks. An evening without screens became a small weekly tradition worth protecting.",
       "page": 2,
       "style": {
         "font_size": 11.0,
@@ -828,55 +316,7 @@
       "bbox": {
         "x0": 50.0,
         "y0": 266.42498779296875,
-        "x1": 334.9219665527344,
-        "y1": 281.53900146484375
-      }
-    },
-    {
-      "id": "1f7955fe-d8f4-5733-ab2c-7717b178f036",
-      "type": "p",
-      "content": "weeks. An evening without screens became a small weekly",
-      "page": 2,
-      "style": {
-        "font_size": 11.0,
-        "font_weight": null,
-        "line_height": null,
-        "color": null,
-        "text_align": null,
-        "margin_top": null,
-        "margin_bottom": null,
-        "font_family": null,
-        "text_decoration": null,
-        "font_style": null
-      },
-      "bbox": {
-        "x0": 50.0,
-        "y0": 281.2749938964844,
         "x1": 338.5519104003906,
-        "y1": 296.3890075683594
-      }
-    },
-    {
-      "id": "c157c1b3-9e14-53b5-9617-805b9cdf82be",
-      "type": "p",
-      "content": "tradition worth protecting.",
-      "page": 2,
-      "style": {
-        "font_size": 11.0,
-        "font_weight": null,
-        "line_height": null,
-        "color": null,
-        "text_align": null,
-        "margin_top": null,
-        "margin_bottom": null,
-        "font_family": null,
-        "text_decoration": null,
-        "font_style": null
-      },
-      "bbox": {
-        "x0": 50.0,
-        "y0": 296.125,
-        "x1": 173.49697875976562,
         "y1": 311.239013671875
       }
     }
