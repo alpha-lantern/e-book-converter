@@ -1,43 +1,55 @@
-# Astro Starter Kit: Minimal
+# Codex Reader
 
-```sh
-npm create astro@latest -- --template minimal
+The reader renders a Codex Manifest (the JSON produced by the Python parser in `../engine`) as a reflowable, SEO-friendly web book that can be installed as an offline PWA.
+
+Stack: Astro 6 (static output) with React islands, Tailwind CSS 4, nanostores for shared state, and `@vite-pwa/astro` for the service worker.
+
+## Running locally
+
+From the repo root, the easiest path is:
+
+```bash
+./dev parse path/to/book.pdf manifest.json   # produce a manifest
+./dev reader                                  # copies ./manifest.json into the fixture and starts the dev server
 ```
 
-> 🧑‍🚀 **Seasoned astronaut?** Delete this file. Have fun!
+Or directly in this folder:
 
-## 🚀 Project Structure
+```bash
+npm install --legacy-peer-deps   # Astro 6 is newer than @vite-pwa/astro's declared peer range
+npm run dev                      # http://localhost:4321
+```
 
-Inside of your Astro project, you'll see the following folders and files:
+| Command | Action |
+| :--- | :--- |
+| `npm run dev` | Start the dev server at `localhost:4321` |
+| `npm run build` | Build the static site to `./dist/` |
+| `npm run preview` | Serve the production build locally |
+| `npm run check` | Type-check the project (being added in the current stabilization pass) |
+
+## Where the manifest comes from
+
+- **`/` (index)**: rendered at build time from `PUBLIC_MANIFEST_URL` if set, otherwise from `src/fixtures/mock_manifest.json`.
+- **`/preview?book_id=<uuid>`**: fetches the manifest at runtime from the `codex_manifests` table through Supabase's REST API, using `PUBLIC_SUPABASE_URL` and `PUBLIC_SUPABASE_ANON_KEY`. With the anon key, Row Level Security only exposes manifests of published books.
+
+Set these in a local `.env` file inside `reader/` (Astro only exposes `PUBLIC_*` variables to the client). Never put a service-role key here.
+
+## Layout
 
 ```text
-/
-├── public/
-├── src/
-│   └── pages/
-│       └── index.astro
-└── package.json
+src/
+├── pages/          index.astro (static), preview.astro (live preview), test pages
+├── components/     CodexRenderer.astro, DynamicReader.tsx, navigation and sidebar islands
+│   ├── blocks/     Heading, Paragraph, BookImage, Widget
+│   └── widgets/    YouTubeEmbed (the only widget implemented so far)
+├── stores/         nanostores state (codexStore.ts)
+├── types/          TypeScript types for the manifest
+├── utils/          manifest loading/validation, style helpers
+└── fixtures/       mock_manifest.json used for local development
 ```
 
-Astro looks for `.astro` or `.md` files in the `src/pages/` directory. Each page is exposed as a route based on its file name.
+The manifest types are derived from the Python Pydantic models. The generated JSON Schema at `src/types/codex.schema.json` is the authoritative description of the format; run `python scripts/gen_types.py` from the repo root to regenerate the types (`--check` verifies they are in sync).
 
-There's nothing special about `src/components/`, but that's where we like to put any Astro/React/Vue/Svelte/Preact components.
+## Exporting as a PWA
 
-Any static assets, like images, can be placed in the `public/` directory.
-
-## 🧞 Commands
-
-All commands are run from the root of the project, from a terminal:
-
-| Command                   | Action                                           |
-| :------------------------ | :----------------------------------------------- |
-| `npm install`             | Installs dependencies                            |
-| `npm run dev`             | Starts local dev server at `localhost:4321`      |
-| `npm run build`           | Build your production site to `./dist/`          |
-| `npm run preview`         | Preview your build locally, before deploying     |
-| `npm run astro ...`       | Run CLI commands like `astro add`, `astro check` |
-| `npm run astro -- --help` | Get help using the Astro CLI                     |
-
-## 👀 Want to learn more?
-
-Feel free to check [our documentation](https://docs.astro.build) or jump into our [Discord server](https://astro.build/chat).
+`./dev export manifest.json` (repo root) builds this app and packages `dist/` into `book_export.zip`. See the root README for the current limitations of the export flow.
