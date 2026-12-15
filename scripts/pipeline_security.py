@@ -71,3 +71,41 @@ def storage_path_owner(value: str) -> str:
     match = STORAGE_PATH_RE.match(validate_storage_path(value))
     assert match is not None  # guaranteed by validate_storage_path
     return match.group("owner")
+
+
+# --------------------------------------------------------------------------- book assets
+
+# Asset files produced by the parser ("<image id>.webp"). Must stay in sync with
+# engine/codex_engine/pipeline/assemble.py (IMAGE_ID_RE + ".webp"). The pattern
+# excludes "/", "\\", "..", leading dots/hyphens, whitespace and any other
+# extension, so a name can never escape the book's assets/ folder.
+ASSET_NAME_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9_-]{0,63}\.webp\Z")
+ASSET_SRC_PREFIX = "assets/"
+ASSETS_BUCKET = "book_assets"
+
+
+def validate_owner_id(value: object) -> str:
+    """Return `value` if it is a strict lowercase UUID string, else raise."""
+    if not isinstance(value, str) or not UUID_RE.match(value):
+        raise ValidationError("owner_id must be a lowercase UUID")
+    return value
+
+
+def validate_asset_name(value: object) -> str:
+    """Return `value` if it is a safe asset file name ("<id>.webp"), else raise."""
+    if not isinstance(value, str) or not ASSET_NAME_RE.match(value):
+        raise ValidationError("asset name does not match the expected pattern")
+    return value
+
+
+def asset_name_from_src(src: object) -> str:
+    """Return the file name of a manifest-relative "assets/<name>" src, else raise."""
+    if not isinstance(src, str) or not src.startswith(ASSET_SRC_PREFIX):
+        raise ValidationError("image src is not a manifest-relative asset path")
+    return validate_asset_name(src[len(ASSET_SRC_PREFIX):])
+
+
+def asset_object_path(owner_id: str, book_id: str, name: str) -> str:
+    """Object path inside the book_assets bucket: "<owner>/<book>/assets/<name>"."""
+    return (f"{validate_owner_id(owner_id)}/{validate_book_id(book_id)}/"
+            f"{ASSET_SRC_PREFIX}{validate_asset_name(name)}")

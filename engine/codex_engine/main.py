@@ -116,6 +116,52 @@ def convert(pdf_path: Path, console: Optional[Console] = None, pipeline: Optiona
     )
 
 
+def convert_with_assets(
+    pdf_path: Path, console: Optional[Console] = None, pipeline: Optional[str] = None
+) -> tuple[CodexManifest, dict[str, bytes]]:
+    """
+    Like convert(), but also returns the asset files referenced by the manifest
+    as ``{manifest-relative path: bytes}`` (e.g. ``{"assets/p1-img1.webp": b"..."}``).
+
+    Only the v2 pipeline produces assets; for v1 the dict is always empty and the
+    manifest is exactly what convert() returns.
+    """
+    pipeline = pipeline or default_pipeline()
+    if pipeline == "v2":
+        from .pipeline import run as run_v2
+        result = run_v2(Path(pdf_path))
+        return result.manifest, dict(result.assets)
+    return convert(pdf_path, console=console, pipeline=pipeline), {}
+
+
+def write_assets(output: Path, assets: dict[str, bytes]) -> int:
+    """
+    Write asset files next to the manifest at ``output`` (``<output dir>/assets/<file>``).
+
+    Every path is re-validated against the strict asset pattern and must resolve
+    inside ``<output dir>/assets``; anything else raises ValueError before writing.
+    """
+    from .pipeline.assemble import ASSET_DIR, ASSET_EXT, IMAGE_ID_RE
+
+    asset_dir = (Path(output).resolve().parent / ASSET_DIR)
+    targets = []
+    for rel, data in assets.items():
+        prefix = f"{ASSET_DIR}/"
+        name = rel[len(prefix):] if rel.startswith(prefix) else ""
+        stem = name[: -len(ASSET_EXT)] if name.endswith(ASSET_EXT) else ""
+        if not IMAGE_ID_RE.match(stem):
+            raise ValueError("unsafe asset path")
+        target = (asset_dir / name).resolve()
+        if target.parent != asset_dir.resolve():
+            raise ValueError("unsafe asset path")
+        targets.append((target, data))
+    if targets:
+        asset_dir.mkdir(parents=True, exist_ok=True)
+    for target, data in targets:
+        target.write_bytes(data)
+    return len(targets)
+
+
 @app.command()
 def parse(
     pdf_path: Path = typer.Argument(..., help="Path to the source PDF file", exists=True, dir_okay=False, readable=True),
@@ -132,7 +178,7 @@ def parse(
 
     console.print(f"[blue]Processing:[/blue] {pdf_path.name}")
 
-    manifest = convert(pdf_path, console=console, pipeline=pipeline)
+    manifest, assets = convert_with_assets(pdf_path, console=console, pipeline=pipeline)
 
     # 4. Export
     json_data = manifest.model_dump(mode='json')
@@ -141,6 +187,9 @@ def parse(
         with open(output, "w", encoding="utf-8") as f:
             json.dump(json_data, f, indent=4 if pretty else None)
         console.print(f"[bold green]Success![/bold green] Manifest saved to {output}")
+        if assets:
+            count = write_assets(output, assets)
+            console.print(f"[green]Wrote {count} asset file(s)[/green] to {Path(output).parent / 'assets'}")
     else:
         # Print to stdout
         console.print_json(data=json_data)

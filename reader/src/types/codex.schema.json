@@ -124,6 +124,17 @@
           ],
           "default": null,
           "title": "Properties"
+        },
+        "list": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CodexListInfo"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -145,7 +156,9 @@
         "h6",
         "p",
         "image",
-        "widget"
+        "widget",
+        "li",
+        "caption"
       ],
       "title": "CodexBlockType",
       "type": "string"
@@ -167,6 +180,33 @@
         "page"
       ],
       "title": "CodexChapter",
+      "type": "object"
+    },
+    "CodexListInfo": {
+      "description": "List membership of an `li` block.\n\nConsecutive `li` blocks with the same `list_id` form one list; `depth`\nnests items (0 = top level). The printed marker is not stored: the reader\nrenders native <ul>/<ol> markers.",
+      "properties": {
+        "ordered": {
+          "title": "Ordered",
+          "type": "boolean"
+        },
+        "list_id": {
+          "minimum": 0,
+          "title": "List Id",
+          "type": "integer"
+        },
+        "depth": {
+          "default": 0,
+          "maximum": 8,
+          "minimum": 0,
+          "title": "Depth",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ordered",
+        "list_id"
+      ],
+      "title": "CodexListInfo",
       "type": "object"
     },
     "CodexMeta": {
@@ -205,6 +245,13 @@
         },
         "seo": {
           "$ref": "#/$defs/CodexSEO"
+        },
+        "warnings": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Warnings",
+          "type": "array"
         }
       },
       "required": [

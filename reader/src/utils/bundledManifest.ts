@@ -21,3 +21,34 @@ const localManifest = Object.values(localManifests)[0]?.default;
 export const usingLocalManifest: boolean = localManifest !== undefined;
 
 export const bundledManifest: object = (localManifest ?? mockManifest) as object;
+
+/**
+ * Where manifest-relative image paths ("assets/x.webp") of the bundled manifest resolve.
+ *
+ * `./dev reader` copies the local book's `assets/` folder to `public/local-assets/assets/`
+ * (gitignored), so `public/local-assets/` plays the role of the manifest's directory.
+ * The synthetic fixture has no images, so it needs no base.
+ */
+export const bundledAssetBaseUrl: string | undefined = usingLocalManifest
+  ? `${import.meta.env.BASE_URL.replace(/\/+$/, '')}/local-assets`
+  : undefined;
+
+/**
+ * Asset base for a manifest loaded from `manifestUrl`: the URL's directory.
+ * Absolute http(s) URLs keep their origin; relative URLs stay relative
+ * ("/data/book.json" -> "/data"). Returns undefined for anything else.
+ */
+export function assetBaseFromManifestUrl(manifestUrl: string): string | undefined {
+  const withoutQuery = manifestUrl.split(/[?#]/, 1)[0];
+  if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(withoutQuery)) {
+    try {
+      const url = new URL('.', withoutQuery);
+      return /^https?:$/.test(url.protocol) ? url.href.replace(/\/+$/, '') : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  if (withoutQuery.startsWith('//')) return undefined;
+  const slash = withoutQuery.lastIndexOf('/');
+  return slash >= 0 ? withoutQuery.slice(0, slash) : '.';
+}

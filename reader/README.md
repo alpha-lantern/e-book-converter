@@ -39,7 +39,7 @@ Set these in a local `.env` file inside `reader/` (Astro only exposes `PUBLIC_*`
 ```text
 src/
 ├── pages/          index.astro (static), preview.astro (live preview), test pages
-├── components/     CodexRenderer.astro, DynamicReader.tsx, navigation and sidebar islands
+├── components/     DynamicReader.tsx + ReadingView.tsx (the live renderer), navigation and sidebar islands
 │   ├── blocks/     Heading, Paragraph, BookImage, Widget
 │   └── widgets/    YouTubeEmbed (the only widget implemented so far)
 ├── stores/         nanostores state (codexStore.ts)

@@ -12,6 +12,12 @@ interface DynamicReaderProps {
   supabaseUrl?: string;
   /** Overrides PUBLIC_SUPABASE_ANON_KEY. */
   supabaseAnonKey?: string;
+  /**
+   * Directory that manifest-relative image paths of `initialManifest` resolve
+   * against (see ReadingView). Not used for manifests fetched from Supabase,
+   * whose image URLs are absolute.
+   */
+  assetBaseUrl?: string;
 }
 
 // Public (browser-safe) Supabase settings, inlined by Astro/Vite at build time.
@@ -27,6 +33,7 @@ export const DynamicReader: React.FC<DynamicReaderProps> = ({
   initialManifest,
   supabaseUrl = ENV_SUPABASE_URL,
   supabaseAnonKey = ENV_SUPABASE_ANON_KEY,
+  assetBaseUrl,
 }) => {
   const [manifest, setManifest] = useState<CodexManifest | null>(initialManifest || null);
   const [loading, setLoading] = useState<boolean>(false);
@@ -150,7 +157,7 @@ export const DynamicReader: React.FC<DynamicReaderProps> = ({
       <Sidebar chapters={chapters} />
 
       <main className="max-w-3xl mx-auto py-12 px-6">
-        <ReadingView blocks={blocks} chapters={chapters} />
+        <ReadingView blocks={blocks} chapters={chapters} assetBaseUrl={isDynamicPreview ? undefined : assetBaseUrl} />
       </main>
     </div>
   );

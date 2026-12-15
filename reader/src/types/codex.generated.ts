@@ -28,16 +28,30 @@ export interface CodexBlock {
   alt?: string | null;
   aspect_ratio?: number | null;
   properties?: Record<string, unknown> | null;
+  list?: CodexListInfo | null;
 }
 
 /** Enum for the different types of blocks in a codex. */
-export const CODEX_BLOCK_TYPES = ["h1", "h2", "h3", "h4", "h5", "h6", "p", "image", "widget"] as const;
+export const CODEX_BLOCK_TYPES = ["h1", "h2", "h3", "h4", "h5", "h6", "p", "image", "widget", "li", "caption"] as const;
 export type CodexBlockType = (typeof CODEX_BLOCK_TYPES)[number];
 
 /** Represents a chapter in the table of contents. */
 export interface CodexChapter {
   title: string;
   page: number;
+}
+
+/**
+ * List membership of an `li` block.
+ *
+ * Consecutive `li` blocks with the same `list_id` form one list; `depth`
+ * nests items (0 = top level). The printed marker is not stored: the reader
+ * renders native <ul>/<ol> markers.
+ */
+export interface CodexListInfo {
+  ordered: boolean;
+  list_id: number;
+  depth?: number;
 }
 
 /** Metadata for a codex document. */
@@ -48,6 +62,7 @@ export interface CodexMeta {
   base_size: number;
   chapters?: Array<CodexChapter>;
   seo?: CodexSEO;
+  warnings?: Array<string>;
 }
 
 /** Crawler-specific metadata for SEO optimization. */

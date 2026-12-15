@@ -1,7 +1,7 @@
 ---
 import Layout from '../layouts/Layout.astro';
 import DynamicReader from '../components/DynamicReader';
-import { bundledManifest } from '../utils/bundledManifest';
+import { bundledAssetBaseUrl, bundledManifest } from '../utils/bundledManifest';
 import { loadManifest } from '../utils/manifestLoader';
 
 const fallbackManifest = await loadManifest(bundledManifest);
@@ -11,5 +11,6 @@ const fallbackManifest = await loadManifest(bundledManifest);
   <DynamicReader
     client:only="react"
     initialManifest={fallbackManifest}
+    assetBaseUrl={bundledAssetBaseUrl}
   />
 </Layout>
