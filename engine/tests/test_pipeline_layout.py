@@ -277,3 +277,52 @@ def test_gold_two_column_reading_order():
     assert ids == sorted(ids)
     assert items[-1].page_index == 1 and len(set(ids)) >= 5
     assert labs  # sanity
+
+
+# --------------------------------------------------------------------------- region roles
+
+def _roles(items):
+    return {lab: it.region_role for lab, it in zip(labels(items), items)}
+
+
+def test_region_role_main_for_plain_columns():
+    left = column("L", 50, 290, 50, 6)
+    right = column("R", 310, 550, 50, 6)
+    items = layout.reading_order(doc(page(left + right)))
+    assert {it.region_role for it in items} == {"main"}
+
+
+def test_region_role_sidebar():
+    side = [mkline(f"S{i + 1}", 50, 100 + i * LH, 160, size=9) for i in range(5)]
+    main = column("M", 200, 550, 50, 15)
+    roles = _roles(layout.reading_order(doc(page(side + main))))
+    assert {roles[f"M{i}"] for i in range(1, 16)} == {"main"}
+    assert {roles[f"S{i}"] for i in range(1, 6)} == {"sidebar"}
+
+
+def test_region_role_footnote():
+    body = column("p", 50, 550, 50, 20)
+    notes = [mkline(f"note{i + 1}", 50, 700 + i * 10, 200, size=7, h=8) for i in range(2)]
+    roles = _roles(layout.reading_order(doc(page(body + notes))))
+    assert roles["note1"] == roles["note2"] == "footnote"
+    assert {roles[f"p{i}"] for i in range(1, 21)} == {"main"}
+
+
+def test_region_role_odd_for_background_and_rotated():
+    bg = mkimage("bg", 0, 0, PW, PH)
+    rotated = mkline("VERTICAL TEXT", 20, 100, 32, h=200)
+    body = column("p", 50, 550, 50, 4)
+    roles = _roles(layout.reading_order(doc(page(body + [rotated], [bg]))))
+    assert roles["bg"] == "odd" and roles["VERTICAL TEXT"] == "odd"
+    assert {roles[f"p{i}"] for i in range(1, 5)} == {"main"}
+
+
+def test_fallback_path_uses_main_role(monkeypatch):
+    def boom(*_a, **_k):
+        raise RuntimeError("unexpected")
+
+    monkeypatch.setattr(layout, "_page_bands", boom)
+    items = layout.reading_order(doc(page(column("p", 50, 550, 50, 3)[::-1])))
+    assert labels(items) == ["p1", "p2", "p3"]
+    assert {it.region_role for it in items} == {"main"}
+    assert {it.region_id for it in items} == {0}

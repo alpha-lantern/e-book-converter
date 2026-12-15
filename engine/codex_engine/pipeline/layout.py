@@ -69,6 +69,18 @@ band change, sidebar or odd group. ``column`` is the 0-based geometric index of 
 item's column within its band (left to right; sidebars keep their geometric index even
 though they are read last) and ``column_count`` the number of columns in that band.
 
+Every item also carries ``region_role`` (constant within a region):
+
+* ``"sidebar"`` - a sidebar column (narrower than ``SIDEBAR_RATIO`` x the widest
+  column of its band), read after the main columns;
+* ``"footnote"`` - every band of the page's footnote zone;
+* ``"odd"`` - background images and rotated/garbage-geometry text;
+* ``"main"`` - everything else, including pages ordered by the per-page fallback
+  (top-to-bottom sort after an unexpected error).
+
+Per the contract, paragraphs never continue into or out of a non-``"main"`` region;
+between two ``"main"`` regions the column-jump / page-jump rule above applies.
+
 The stage is deterministic and roughly O(n log n) per page.
 """
 from __future__ import annotations
@@ -141,6 +153,7 @@ class _El:
 class _Slab:
     els: list[_El]
     hard: bool = False            # must start a new band (footnote zone)
+    footnote: bool = False        # part of the page's footnote zone
 
     @property
     def y0(self) -> float:
@@ -396,6 +409,8 @@ def _mark_footnote_zone(slabs: list[_Slab], ctx: _Ctx, page_height: float) -> No
     if zone_top - slabs[k - 1].y1 < FOOTNOTE_MIN_GAP_LH * ctx.line_h:
         return
     slabs[k].hard = True
+    for s in slabs[k:]:
+        s.footnote = True
 
 
 # --------------------------------------------------------------------------- bands
@@ -540,8 +555,8 @@ def _order_column(els: list[_El]) -> list[_El]:
     return out
 
 
-def _band_reading(band: _Band) -> list[tuple[int, list[_El]]]:
-    """Columns of a band in reading order as (geometric column index, elements)."""
+def _band_reading(band: _Band) -> list[tuple[int, list[_El], bool]]:
+    """Columns of a band in reading order as (geometric column index, elements, is_sidebar)."""
     cols = band.columns
     n = len(cols)
     buckets: list[list[_El]] = [[] for _ in range(n)]
@@ -552,17 +567,19 @@ def _band_reading(band: _Band) -> list[tuple[int, list[_El]]]:
             k += 1
         buckets[k].append(e)
     order = list(range(n))
+    side: list[int] = []
     if n > 1:
         widths = [c[1] - c[0] for c in cols]
         widest = max(widths)
         side = [i for i in range(n) if widths[i] < SIDEBAR_RATIO * widest]
         order = [i for i in range(n) if i not in side] + side
-    return [(i, _order_column(buckets[i])) for i in order if buckets[i]]
+    return [(i, _order_column(buckets[i]), i in side) for i in order if buckets[i]]
 
 
-def _item(e: _El, page_index: int, region: int, column: int, count: int) -> ReadingItem:
+def _item(e: _El, page_index: int, region: int, column: int, count: int, role: str = "main") -> ReadingItem:
     return ReadingItem(kind="line" if e.kind == "line" else "image", page_index=page_index,
-                       line=e.line, image=e.image, region_id=region, column=column, column_count=count)
+                       line=e.line, image=e.image, region_id=region, column=column, column_count=count,
+                       region_role=role)
 
 
 def _page_bands(normal: list[_El], ctx: _Ctx, page_height: float) -> list[_Band]:
@@ -598,7 +615,7 @@ def reading_order(doc: Document) -> list[ReadingItem]:
             if page.lines or page.images:
                 region += 1
                 page_items = [ReadingItem(kind=it.kind, page_index=page.index, line=it.line, image=it.image,
-                                          region_id=region) for _, it in _fallback(page)]
+                                          region_id=region, region_role="main") for _, it in _fallback(page)]
         if page_items:
             region = page_items[-1].region_id
         items.extend(page_items)
@@ -618,18 +635,20 @@ def _page_reading_order(page: Page, last_region: int) -> list[ReadingItem]:
     if background:
         region += 1
         for e in sorted(background, key=lambda e: (e.y0, e.x0, e.idx)):
-            out.append(_item(e, page.index, region, 0, 1))
+            out.append(_item(e, page.index, region, 0, 1, "odd"))
 
     if normal:
         for band in _page_bands(normal, ctx, page.height):
             count = len(band.columns)
-            for col, els in _band_reading(band):
+            footnote = all(s.footnote for s in band.slabs)
+            for col, els, sidebar in _band_reading(band):
                 region += 1
-                out.extend(_item(e, page.index, region, col if count > 1 else 0, count) for e in els)
+                role = "footnote" if footnote else ("sidebar" if sidebar else "main")
+                out.extend(_item(e, page.index, region, col if count > 1 else 0, count, role) for e in els)
 
     if odd:
         region += 1
         keyed = sorted(odd, key=lambda e: (e.y0 if _finite(e.y0) else math.inf,
                                            e.x0 if _finite(e.x0) else math.inf, e.idx))
-        out.extend(_item(e, page.index, region, 0, 1) for e in keyed)
+        out.extend(_item(e, page.index, region, 0, 1, "odd") for e in keyed)
     return out
