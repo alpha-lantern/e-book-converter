@@ -5,7 +5,7 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
 
-SELECT plan(51);
+SELECT plan(63);
 
 -- ---------------------------------------------------------------------------
 -- Fixtures (as postgres, i.e. a trusted writer)
@@ -273,15 +273,69 @@ SELECT lives_ok($$
   ON CONFLICT (book_id) DO UPDATE SET manifest_data = EXCLUDED.manifest_data
 $$, 'service_role can upsert manifests');
 
+SELECT lives_ok($$ UPDATE public.profiles SET plan_level = 'pro'
+                     WHERE id = '22222222-2222-4222-8222-222222222222' $$,
+                'service_role can change plan_level');
+
+-- ---------------------------------------------------------------------------
+-- profiles
+-- ---------------------------------------------------------------------------
+-- Sign-up: the SECURITY DEFINER handle_new_user trigger on auth.users must
+-- still create the profile. (GoTrue inserts as supabase_auth_admin; postgres
+-- cannot SET ROLE to it here, so the insert runs as postgres.)
+RESET ROLE;
+INSERT INTO auth.users (id, email, aud, role, raw_user_meta_data)
+VALUES ('55555555-5555-4555-8555-555555555555', 'c@example.test', 'authenticated', 'authenticated',
+        '{"full_name": "Carol", "organization_name": "Org C"}');
+SELECT results_eq($$ SELECT full_name, organization_name, plan_level FROM public.profiles
+                      WHERE id = '55555555-5555-4555-8555-555555555555' $$,
+                  $$ VALUES ('Carol'::text, 'Org C'::text, 'free'::text) $$,
+                  'sign-up trigger creates the profile from user metadata');
+
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims',
+                  '{"sub":"11111111-1111-4111-8111-111111111111","role":"authenticated"}', true);
+SELECT lives_ok($$ UPDATE public.profiles
+                      SET full_name = 'Ann A', organization_name = 'Ann Org', avatar_url = 'https://example.test/a.png'
+                    WHERE id = '11111111-1111-4111-8111-111111111111' $$,
+                'owner can update full_name, organization_name, avatar_url');
+SELECT is((SELECT full_name FROM public.profiles WHERE id = '11111111-1111-4111-8111-111111111111'),
+          'Ann A', 'owner reads the updated profile');
+SELECT is((SELECT count(*)::int FROM public.profiles), 1, 'owner sees only their own profile');
+SELECT throws_ok($$ UPDATE public.profiles SET plan_level = 'enterprise'
+                     WHERE id = '11111111-1111-4111-8111-111111111111' $$,
+                 '42501', NULL, 'owner cannot change their own plan_level');
+SELECT throws_ok($$ UPDATE public.profiles SET id = '66666666-6666-4666-8666-666666666666'
+                     WHERE id = '11111111-1111-4111-8111-111111111111' $$,
+                 '42501', NULL, 'owner cannot change their profile id');
+SELECT throws_ok($$ INSERT INTO public.profiles (id, plan_level)
+                    VALUES ('11111111-1111-4111-8111-111111111111', 'enterprise') $$,
+                 '42501', NULL, 'clients cannot insert profiles');
+SELECT throws_ok($$ DELETE FROM public.profiles WHERE id = '11111111-1111-4111-8111-111111111111' $$,
+                 '42501', NULL, 'clients cannot delete profiles');
+-- Cross-tenant update matches no rows (checked below as postgres).
+UPDATE public.profiles SET full_name = 'hacked' WHERE id = '22222222-2222-4222-8222-222222222222';
+
+RESET ROLE;
+SELECT is((SELECT full_name FROM public.profiles WHERE id = '22222222-2222-4222-8222-222222222222'),
+          '', 'cross-tenant profile update changed nothing');
+SET LOCAL ROLE anon;
+SELECT throws_ok($$ SELECT * FROM public.profiles $$, '42501', NULL, 'anon cannot read profiles');
+
 -- ---------------------------------------------------------------------------
 -- Defence in depth: the update guard trigger blocks protected columns even
 -- if column privileges are widened again (grant is rolled back with the test).
 -- ---------------------------------------------------------------------------
 RESET ROLE;
 GRANT UPDATE ON public.books TO authenticated;
+GRANT UPDATE ON public.profiles TO authenticated;
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claims',
                   '{"sub":"11111111-1111-4111-8111-111111111111","role":"authenticated"}', true);
+SELECT throws_ok($$ UPDATE public.profiles SET plan_level = 'enterprise'
+                     WHERE id = '11111111-1111-4111-8111-111111111111' $$,
+                 '42501', 'profiles: only full_name, organization_name and avatar_url can be updated',
+                 'profiles guard trigger rejects plan_level changes even with a table-wide UPDATE grant');
 SELECT throws_ok($$ UPDATE public.books SET status = 'completed' WHERE id = 'aaaaaaaa-0000-4000-8000-000000000003' $$,
                  '42501', 'books: only editorial columns can be updated',
                  'guard trigger rejects status changes even with a table-wide UPDATE grant');
