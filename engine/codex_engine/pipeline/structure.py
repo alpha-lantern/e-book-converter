@@ -47,8 +47,12 @@ A run is rejected when its last line ends with terminal punctuation other than
 ? or !. Body-size runs (bold/caps) must additionally start a block (previous
 line ended a sentence, a gap, a page/region change or another heading), must
 not be followed tightly by a lowercase continuation, must not fill the whole
-column when followed tightly by text, and must not be the first of a series of
-list items; caps-only runs also need a gap before or after them.
+column when followed tightly by text, must not be the first of a series of
+list items (bullets never start headings; a numbered line is a heading only
+without a sibling item next to it), and must not look like a table row (spans
+> 2*s apart, another line of the same region on the same row, or a tight
+mostly-numeric line right below); caps-only runs also need a gap before or
+after them and <= 10 words.
 Levels: heading styles (size cluster, bold, caps) are ranked larger first, then
 bold before regular, then caps before mixed case, and mapped densely to 1..6.
 
@@ -174,6 +178,8 @@ class _L:
     page: int
     region: int
     column: int
+    ncols: int
+    role: str                      # ReadingItem.region_role ("main" when absent)
     spans: list[Span]
     bbox: BBox
     size: float
@@ -186,6 +192,7 @@ class _L:
     marker_x: float = 0.0
     text_x: float = 0.0
     is_list: bool = False
+    tabular: bool = False          # looks like a table row (cells far apart / row-mates)
     # heading run
     run_id: Optional[int] = None
     run_sig: str = ""
@@ -221,6 +228,7 @@ def _make_l(idx: int, it: ReadingItem) -> _L:
     total = sum(len(s.text.strip()) for s in line.spans)
     italic = sum(len(s.text.strip()) for s in line.spans if s.italic)
     return _L(idx=idx, page=it.page_index, region=it.region_id, column=it.column,
+              ncols=it.column_count, role=getattr(it, "region_role", "main") or "main",
               spans=list(line.spans), bbox=line.bbox, size=line.size, bold=line.is_bold,
               italic=total > 0 and italic / total >= 0.9)
 
@@ -375,10 +383,20 @@ def _prepare(items: list[ReadingItem], body: float) -> list:
                 consumed.add(i)
     out = [e for k, e in enumerate(seq) if k not in consumed]
     n = 0
+    rows: dict = {}
     for e in out:
         if isinstance(e, _L):
             e.idx = n
             n += 1
+            rows.setdefault((e.page, e.region, e.column), []).append(e)
+            vis = [s for s in e.spans if s.text.strip()]
+            if any(b.bbox.x0 - a.bbox.x1 > 2 * e.size for a, b in zip(vis, vis[1:])):
+                e.tabular = True
+    for group in rows.values():
+        for a, b in zip(group, group[1:]):
+            if abs(a.bbox.cy - b.bbox.cy) < 0.3 * max(a.size, b.size) and \
+                    (b.x0 > a.x1 + a.size or a.x0 > b.x1 + b.size):
+                a.tabular = b.tabular = True
     return out
 
 
@@ -573,6 +591,11 @@ def _valid_run(run: list[_L], sig: str, prev: Optional[_L], nxt: Optional[_L], s
         for other in (prev, nxt):
             if other is not None and other.marker and (first.marker_family & other.marker_family):
                 return False
+    # table header rows: cells far apart, or a numeric row right below
+    if any(L.tabular for L in run):
+        return False
+    if tight_next and _letter_ratio(nxt.text) < 0.4:
+        return False
     if sig == "caps":
         gap_after = nxt is None or not _same_flow(last, nxt) or _big_gap(st, last, nxt)
         if not (gap_before or gap_after) or words > 10:
@@ -712,8 +735,7 @@ def _continues(cur: _B, prev: _L, L: _L, st: _Stats) -> bool:
     if abs(L.size - prev.size) > max(0.6, 0.08 * max(L.size, prev.size)):
         return False
     if not _same_flow(prev, L):
-        # next column / page: continue an unfinished sentence
-        return not _terminal(prev.text) or _starts_lower(L.text)
+        return _jump_ok(prev, L) and _continues_across(prev, L, st)
     if _big_gap(st, prev, L):
         return False
     left, right = st.edge(L)
@@ -733,20 +755,59 @@ def _continues(cur: _B, prev: _L, L: _L, st: _Stats) -> bool:
     return True
 
 
+def _jump_ok(a: _L, b: _L) -> bool:
+    """A flow may continue from a's region into b's: main -> main, column or page jump only."""
+    if a.role != "main" or b.role != "main" or a.region == b.region:
+        return False
+    if b.page > a.page:
+        return True
+    return b.page == a.page and b.column > a.column and b.ncols == a.ncols
+
+
+def _continues_across(prev: _L, L: _L, st: _Stats) -> bool:
+    """Paragraph continuation over a column/page jump (no vertical gap is available there).
+
+    Continue when the sentence is unfinished or the next line starts lowercase. After a
+    finished sentence, continue only when the last line is not short (a paragraph's last line
+    usually is) and the next line is not first-line indented.
+    """
+    if not _terminal(prev.text) or _starts_lower(L.text):
+        return True
+    pl, pr = st.edge(prev)
+    if prev.x1 - pl < 0.7 * (pr - pl):
+        return False
+    nl, nr = st.edge(L)
+    return L.x0 - nl < 0.6 * L.size
+
+
 def _segment(seq: list, st: _Stats) -> list[_B]:
     blocks: list[_B] = []
     cur: Optional[_B] = None
     prev: Optional[_L] = None
-    pending: list[ImageRef] = []
+    pending: list[_B] = []     # images (and resumed-over blocks) emitted after the current block
 
     def close():
         nonlocal cur
         if cur is not None:
             blocks.append(cur)
             cur = None
-        for im in pending:
-            blocks.append(_B(kind=BlockKind.IMAGE, image=im, page=im.page_index))
+        blocks.extend(pending)
         pending.clear()
+
+    def resume(L: _L) -> Optional[_B]:
+        """Reopen the last main-flow paragraph when only footnotes/sidebars/images followed it."""
+        for k in range(len(blocks) - 1, -1, -1):
+            b = blocks[k]
+            if b.kind == BlockKind.IMAGE or (b.lines and all(M.role != "main" for M in b.lines)):
+                continue
+            if b.kind in (BlockKind.PARAGRAPH, BlockKind.LIST_ITEM) and k < len(blocks) - 1 \
+                    and _continues(b, b.lines[-1], L, st):
+                tail = blocks[k + 1:]
+                del blocks[k:]
+                pending.extend(tail)
+                return b
+            return None
+        return None
 
     for e in seq:
         if not isinstance(e, _L):
@@ -754,7 +815,7 @@ def _segment(seq: list, st: _Stats) -> list[_B]:
                 if cur is None:
                     blocks.append(_B(kind=BlockKind.IMAGE, image=e.image, page=e.page_index))
                 else:
-                    pending.append(e.image)
+                    pending.append(_B(kind=BlockKind.IMAGE, image=e.image, page=e.page_index))
             continue
         L = e
         if L.run_id is not None:
@@ -771,7 +832,12 @@ def _segment(seq: list, st: _Stats) -> list[_B]:
             cur.lines.append(L)
         else:
             close()
-            cur = _B(kind=BlockKind.PARAGRAPH, lines=[L], page=L.page)
+            back = resume(L) if L.role == "main" else None
+            if back is not None:
+                back.lines.append(L)
+                cur = back
+            else:
+                cur = _B(kind=BlockKind.PARAGRAPH, lines=[L], page=L.page)
         prev = L
     close()
 
@@ -908,9 +974,9 @@ def build_blocks(items: list[ReadingItem], doc: Document) -> list[StructBlock]:
     _mark_headings(seq, st)
     _mark_lists(seq, st)
     blocks = _segment(seq, st)
+    blocks = _assign_captions(blocks, st)
     _assign_levels(blocks)
     _assign_lists(blocks, st)
-    blocks = _assign_captions(blocks, st)
 
     out: list[StructBlock] = []
     for b in blocks:

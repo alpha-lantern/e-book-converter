@@ -12,8 +12,10 @@ DOC = Document(pages=())
 class Page:
     """Small builder that stacks lines top to bottom like a typesetter would."""
 
-    def __init__(self, page: int = 0, region: int = 0, y: float = 60.0):
+    def __init__(self, page: int = 0, region: int = 0, y: float = 60.0, column: int = 0, column_count: int = 1,
+                 role: str = "main"):
         self.page, self.region, self.y = page, region, y
+        self.meta = dict(column=column, column_count=column_count, region_role=role)
         self.items: list[ReadingItem] = []
 
     def line(self, text, size=BODY, bold=False, italic=False, x0=LEFT, x1=None, gap=0.0, spans=None,
@@ -29,7 +31,7 @@ class Page:
         else:
             spans = tuple(Span(t, bbox, size, bold=b, italic=i) for t, b, i in spans)
         self.items.append(ReadingItem(kind="line", page_index=self.page, region_id=self.region,
-                                      line=Line(spans=spans, bbox=bbox, page_index=self.page)))
+                                      line=Line(spans=spans, bbox=bbox, page_index=self.page), **self.meta))
         if not same_row:
             self.y += h
         return self
@@ -138,16 +140,62 @@ def test_paragraph_continues_across_page_and_sets_page_end():
     assert bs[1].page_end is None
 
 
-def test_page_break_after_finished_sentence_starts_new_paragraph():
-    p1 = Page(page=0, region=0).para(*FILLER)
+def test_page_break_after_short_finished_line_starts_new_paragraph():
+    p1 = Page(page=0, region=0).para(*FILLER[:2], "a short end.")
     p2 = Page(page=1, region=1).para("The next page opens a fresh paragraph.", gap=0)
     bs = blocks(p1, p2)
     assert len(bs) == 2 and bs[0].page_end is None
 
 
+def test_full_last_line_with_period_continues_into_next_column():
+    # mid-paragraph sentence end that happens to fall at the column bottom
+    p1 = Page(page=0, region=0, column=0, column_count=2)
+    p1.line("Visitors rarely noticed the clutter, yet it weighed on the", x1=RIGHT)
+    p1.line("people who lived there in the old flat by the river bank.", x1=RIGHT - 30)
+    p2 = Page(page=0, region=1, column=1, column_count=2).para("Grandmother kept a ledger.", gap=0)
+    assert len(blocks(p1, p2)) == 1
+    # ... but not when the next column starts with a first-line indent
+    p3 = Page(page=0, region=1, column=1, column_count=2)
+    p3.line("Grandmother kept a ledger of every birthday in the extended", x0=LEFT + 15, x1=RIGHT)
+    p3.para(*FILLER, gap=0)
+    assert len(blocks(p1, p3)) == 2
+
+
+def test_no_continuation_across_band_change():
+    p1 = Page(page=0, region=0, column=1, column_count=2).para("The text of the right column ends without a")
+    p2 = Page(page=0, region=1, column=0, column_count=1, y=400).para("sentence end above a full-width band.", gap=0)
+    assert len(blocks(p1, p2)) == 2
+
+
+def test_footnote_and_sidebar_never_merge_with_body():
+    body = Page(page=0, region=0).para("The body text mentions a footnote at the end of this line and")
+    note = Page(page=0, region=1, role="footnote", y=500).para("1 the footnote text is small and", size=8, gap=0)
+    nxt = Page(page=1, region=2).para("continues on the following page as one paragraph.", gap=0)
+    bs = blocks(body, note, nxt)
+    assert [b.text for b in bs] == [
+        "The body text mentions a footnote at the end of this line and continues on the following page as one "
+        "paragraph.",
+        "1 the footnote text is small and"]
+    assert bs[0].page_end == 1
+    side = Page(page=0, region=1, role="sidebar", y=60).para("lowercase sidebar text that must stay apart.")
+    bs = blocks(Page(page=0, region=0).para("Body text without an end"), side)
+    assert len(bs) == 2
+
+
+def test_table_header_row_is_not_a_heading():
+    p = Page().para(*FILLER)
+    p.line("x", spans=[("Item", True, False)], gap=8)
+    p.items[-1] = ReadingItem(kind="line", page_index=0, region_id=0, line=Line(
+        spans=(Span("Item", BBox(LEFT, p.y - 15, 80, p.y), BODY, bold=True),
+               Span("Price", BBox(250, p.y - 15, 280, p.y), BODY, bold=True)),
+        bbox=BBox(LEFT, p.y - 15, 280, p.y), page_index=0))
+    p.line("Milk 1.20", x1=280)
+    assert not [b for b in blocks(p) if b.kind == BlockKind.HEADING]
+
+
 def test_lowercase_start_continues_across_column_even_after_period():
-    p1 = Page(page=0, region=0).para("Some abbreviations end a line, e.g. the word etc.")
-    p2 = Page(page=0, region=1).para("and the sentence goes on in the next column.", gap=0)
+    p1 = Page(page=0, region=0, column=0, column_count=2).para("Some abbreviations end a line, e.g. the word etc.")
+    p2 = Page(page=0, region=1, column=1, column_count=2).para("and the sentence goes on in the next column.", gap=0)
     bs = blocks(p1, p2)
     assert len(bs) == 1
 
