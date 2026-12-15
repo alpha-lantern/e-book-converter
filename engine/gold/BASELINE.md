@@ -1,5 +1,45 @@
 # Gold-set baseline
 
+## v2 (Phase 1 final)
+
+- **Date:** 2026-12-15
+- **Commit measured:** `078a555` (branch `worktree-agent-ac3522f2dbe2b1f39`, based on `revamp/phase-1` at `0da4efe`; v2 is the default parser)
+- **Command:** `./dev score --no-private` (pipeline v2, the default)
+- **Private PDFs:** not included.
+- **Quality gate:** `scripts/check_scores.py` fails CI below the minimums in
+  `engine/gold/thresholds.json`.
+
+MEAN row:
+
+```
+| MEAN (labelled) | 8 docs |  | 1.000 (1.000/1.000) | 1.000 (1.000/1.000) | 1.000 | 1.000 | 1.000 | 1.000 | crashed 0, missing 0 |
+```
+
+Full output:
+
+```
+pipeline: v2
+| doc | status | blocks exp/out | text F1 (R/P) | seg F1 (P/R) | head F1 (P/R) | list F1 | img F1 | order | flags |
+|---|---|---|---|---|---|---|---|---|---|
+| a_simple_prose | scored | 12/12 | 1.000 (1.000/1.000) | 1.000 (1.000/1.000) | 1.000 (1.000/1.000) | - | - | 1.000 | heading_share>30% |
+| b_two_column | scored | 11/11 | 1.000 (1.000/1.000) | 1.000 (1.000/1.000) | 1.000 (1.000/1.000) | - | - | 1.000 |  |
+| c_running_heads | scored | 13/13 | 1.000 (1.000/1.000) | 1.000 (1.000/1.000) | 1.000 (1.000/1.000) | - | - | 1.000 | heading_share>30%, raw_text_recall<98% |
+| d_lists | scored | 11/11 | 1.000 (1.000/1.000) | 1.000 (1.000/1.000) | 1.000 (1.000/1.000) | 1.000 | - | 1.000 | raw_text_recall<98% |
+| e_hyphenation | scored | 3/3 | 1.000 (1.000/1.000) | 1.000 (1.000/1.000) | 1.000 (1.000/1.000) | - | - | 1.000 | heading_share>30%, raw_text_recall<98% |
+| f_bold_heading | scored | 7/7 | 1.000 (1.000/1.000) | 1.000 (1.000/1.000) | 1.000 (1.000/1.000) | - | - | 1.000 | heading_share>30% |
+| g_page_break | scored | 8/8 | 1.000 (1.000/1.000) | 1.000 (1.000/1.000) | 1.000 (1.000/1.000) | - | - | 1.000 |  |
+| h_image_caption | scored | 5/5 | 1.000 (1.000/1.000) | 1.000 (1.000/1.000) | 1.000 (1.000/1.000) | - | 1.000 | 1.000 |  |
+| MEAN (labelled) | 8 docs |  | 1.000 (1.000/1.000) | 1.000 (1.000/1.000) | 1.000 | 1.000 | 1.000 | 1.000 | crashed 0, missing 0 |
+
+Legend: text = word-multiset F1 (recall/precision); seg = block-boundary F1 (precision/recall); head = heading F1 with level (precision/recall); order = share of block pairs in correct order. See engine/gold/README.md.
+```
+
+Every gold document scores 1.000 on every metric with v2. The gold set was used while the v2
+stages were developed, so these numbers measure fit, not generalisation; the holdout set
+(`holdout/BASELINE.md`) is the check for that.
+
+## v1 (Phase 0 baseline, legacy parser)
+
 - **Date:** 2026-12-15
 - **Commit measured:** `43af8cf` (branch `worktree-agent-a5d56686e12ff5a76`, parser as on `main` at `3e65e98`, plus the `convert()` refactor, which does not change output)
 - **Command:** `./dev score`
@@ -23,7 +63,7 @@
 
 Legend: text = word-multiset F1 (recall/precision); seg = block-boundary F1 (precision/recall); head = heading F1 with level (precision/recall); order = share of block pairs in correct order. See engine/gold/README.md.
 
-## Reading the baseline
+### Reading the v1 baseline
 
 - **Segmentation is the main failure.** The parser emits one block per visual line. Recall is
   1.000 on every document, because every line start is a boundary, and precision is between

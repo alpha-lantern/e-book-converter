@@ -76,17 +76,25 @@ jobs:
 
       - name: Run Parser
         # No secrets in this step: it processes an untrusted, user-supplied PDF.
+        # The v2 pipeline writes image assets to codex-out/assets/ next to the manifest.
+        # CODEX_PIPELINE comes from a repository variable (trusted, admin-controlled) so
+        # production can roll back to v1 without a commit; the engine rejects other values.
         env:
           PYTHONPATH: ${{ github.workspace }}/engine
-        run: python3 -m codex_engine.main "$RUNNER_TEMP/input.pdf" --output "$RUNNER_TEMP/manifest.json"
+          CODEX_PIPELINE: ${{ vars.CODEX_PIPELINE || 'v2' }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/codex-out"
+          python3 -m codex_engine.main "$RUNNER_TEMP/input.pdf" --output "$RUNNER_TEMP/codex-out/manifest.json"
 
       - name: Sync Manifest to Database
+        # Uploads referenced assets to book_assets/<owner_id>/<book_id>/assets/ (owner read
+        # from the books row), rewrites image srcs to public URLs, then stores the manifest.
         env:
           BOOK_ID: ${{ github.event.client_payload.book_id }}
           PYTHONPATH: ${{ github.workspace }}/engine
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-        run: python3 scripts/sync_manifest.py "$BOOK_ID" "$RUNNER_TEMP/manifest.json"
+        run: python3 scripts/sync_manifest.py "$BOOK_ID" "$RUNNER_TEMP/codex-out/manifest.json"
 
       - name: Mark book as failed
         # Only for books whose ownership was verified by the download step.
@@ -100,4 +108,4 @@ jobs:
 
       - name: Remove working files
         if: always()
-        run: rm -f "$RUNNER_TEMP/input.pdf" "$RUNNER_TEMP/manifest.json"
+        run: rm -rf "$RUNNER_TEMP/input.pdf" "$RUNNER_TEMP/codex-out"

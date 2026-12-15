@@ -215,6 +215,8 @@ engine/gold/private/*
 !engine/gold/private/README.md
 # Locally parsed manifest previewed by `./dev reader` (may contain a client's book).
 reader/src/fixtures/local_manifest.json
+# ...and its images, copied there by `./dev reader`.
+reader/public/local-assets/
 
 # Generated test artifacts (the PDF names below must stay AFTER the `!engine/...` exceptions
 # above so they still win for local copies in engine/gold/pdfs/)
@@ -224,6 +226,8 @@ book_export.zip
 ebook-test.pdf
 receta-test.pdf
 manifest.json
+# Images written by `./dev parse` next to manifest.json (may be a client's book).
+/assets/
 
 # AI
 .agents/

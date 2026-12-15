@@ -1,0 +1,102 @@
+{
+  "format_version": 1,
+  "set": "holdout",
+  "documents": [
+    {
+      "id": "ho01_spanish_prose",
+      "kind": "synthetic",
+      "pdf": "pdfs/ho01_spanish_prose.pdf",
+      "expected": "expected/ho01_spanish_prose.json",
+      "status": "labelled",
+      "description": "Spanish prose (Times) with accents, ñ, ¿¡, Spanish words hyphenated across line breaks, and h1/h2 headings."
+    },
+    {
+      "id": "ho02_gdocs_recipe",
+      "kind": "synthetic",
+      "pdf": "pdfs/ho02_gdocs_recipe.pdf",
+      "expected": "expected/ho02_gdocs_recipe.json",
+      "status": "labelled",
+      "description": "Google-Docs-style Spanish recipe export: 26pt title, emoji-led 20pt section labels, • ingredient lists, wrapped '1.' steps, bold run-in 'Consejo:'/'Nota:' paragraphs."
+    },
+    {
+      "id": "ho03_newsletter",
+      "kind": "synthetic",
+      "pdf": "pdfs/ho03_newsletter.pdf",
+      "expected": "expected/ho03_newsletter.json",
+      "status": "labelled",
+      "description": "Three-column newsletter page (Letter): full-width masthead, three columns, a full-width image band with caption in the middle, three more columns below."
+    },
+    {
+      "id": "ho04_mixed_columns",
+      "kind": "synthetic",
+      "pdf": "pdfs/ho04_mixed_columns.pdf",
+      "expected": "expected/ho04_mixed_columns.json",
+      "status": "labelled",
+      "description": "A4 page: full-width single-column intro, then a two-column body with unequal column widths (62% / 38%) and a paragraph continuing into the narrow column."
+    },
+    {
+      "id": "ho05_sidebar",
+      "kind": "synthetic",
+      "pdf": "pdfs/ho05_sidebar.pdf",
+      "expected": "expected/ho05_sidebar.json",
+      "status": "labelled",
+      "description": "A4 page with a main column and a grey boxed sidebar ('At a Glance') beside its middle; sidebar lines share baselines with main-column lines."
+    },
+    {
+      "id": "ho06_footnotes",
+      "kind": "synthetic",
+      "pdf": "pdfs/ho06_footnotes.pdf",
+      "expected": "expected/ho06_footnotes.json",
+      "status": "labelled",
+      "description": "Two A5 pages of Times prose with superscript footnote markers and 8pt footnotes under a short rule at the bottom of each page."
+    },
+    {
+      "id": "ho07_drop_cap",
+      "kind": "synthetic",
+      "pdf": "pdfs/ho07_drop_cap.pdf",
+      "expected": "expected/ho07_drop_cap.json",
+      "status": "labelled",
+      "description": "Two chapters (Times, A5), each starting with a 44pt drop cap spanning three indented body lines."
+    },
+    {
+      "id": "ho08_nested_lists",
+      "kind": "synthetic",
+      "pdf": "pdfs/ho08_nested_lists.pdf",
+      "expected": "expected/ho08_nested_lists.json",
+      "status": "labelled",
+      "description": "A numbered list with nested bullet sub-items (two levels, wrapped items) and a lettered list 'a)' 'b)' 'c)'."
+    },
+    {
+      "id": "ho09_numbered_headings",
+      "kind": "synthetic",
+      "pdf": "pdfs/ho09_numbered_headings.pdf",
+      "expected": "expected/ho09_numbered_headings.json",
+      "status": "labelled",
+      "description": "Numbered headings ('1 Introduction', '1.1 Scope', ...) at three levels, with a level-2 heading orphaned at the bottom of page 1 and its content on page 2."
+    },
+    {
+      "id": "ho10_title_page",
+      "kind": "synthetic",
+      "pdf": "pdfs/ho10_title_page.pdf",
+      "expected": "expected/ho10_title_page.json",
+      "status": "labelled",
+      "description": "Title page (centred 30pt title, italic subtitle, author) followed by two content pages with running headers alternating left/right and 'Page N of M' footers."
+    },
+    {
+      "id": "ho11_image_grid",
+      "kind": "synthetic",
+      "pdf": "pdfs/ho11_image_grid.pdf",
+      "expected": "expected/ho11_image_grid.json",
+      "status": "labelled",
+      "description": "An image grid (two images side by side, each with a caption below) between two paragraphs, and a second page holding only a full-width image and its caption."
+    },
+    {
+      "id": "ho12_justified_columns",
+      "kind": "synthetic",
+      "pdf": "pdfs/ho12_justified_columns.pdf",
+      "expected": "expected/ho12_justified_columns.json",
+      "status": "labelled",
+      "description": "Two justified columns (words positioned individually, no space glyphs) where a paragraph continues from the bottom of column 1 to the top of column 2."
+    }
+  ]
+}

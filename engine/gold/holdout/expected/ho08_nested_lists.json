@@ -1,0 +1,67 @@
+{
+  "format_version": 1,
+  "id": "ho08_nested_lists",
+  "pdf": "pdfs/ho08_nested_lists.pdf",
+  "source": "synthetic holdout (engine/gold/holdout/generate.py)",
+  "description": "A numbered list with nested bullet sub-items (two levels, wrapped items) and a lettered list 'a)' 'b)' 'c)'.",
+  "notes": "Every item at either level is one 'li' block, in visual order (parent, then its children). Nesting is not represented in the format. Markers '1.', '•' and the letters 'a)' 'b)' 'c)' are not part of the expected text (N5 strips the first two kinds; the parser must drop letter markers itself).",
+  "pages": 1,
+  "blocks": [
+    {
+      "type": "h1",
+      "text": "Moving Day Plan"
+    },
+    {
+      "type": "p",
+      "text": "Moving house goes more smoothly when the work is split into a few clear stages. This plan covers the last two weeks before the keys are handed over."
+    },
+    {
+      "type": "li",
+      "text": "Book the van and confirm the time with the driver."
+    },
+    {
+      "type": "li",
+      "text": "Ask whether blankets and straps are included."
+    },
+    {
+      "type": "li",
+      "text": "Reserve a parking space outside both buildings."
+    },
+    {
+      "type": "li",
+      "text": "Start packing the rooms you use least, such as the attic, the guest room and the storage cupboard under the stairs."
+    },
+    {
+      "type": "li",
+      "text": "Label each box with its room and a short list of what is inside."
+    },
+    {
+      "type": "li",
+      "text": "Keep a separate box for chargers, medicines and documents."
+    },
+    {
+      "type": "li",
+      "text": "Clean the old flat once the last box has left."
+    },
+    {
+      "type": "p",
+      "text": "Before signing the new lease, check these points with the landlord:"
+    },
+    {
+      "type": "li",
+      "text": "Who is responsible for repairs to the boiler and the windows."
+    },
+    {
+      "type": "li",
+      "text": "How the deposit will be returned and within what period."
+    },
+    {
+      "type": "li",
+      "text": "Whether bicycles in the hallway or a washing line on the balcony are allowed under the house rules."
+    },
+    {
+      "type": "p",
+      "text": "Keep the signed lease and the handover report together with the inventory of the old flat."
+    }
+  ]
+}

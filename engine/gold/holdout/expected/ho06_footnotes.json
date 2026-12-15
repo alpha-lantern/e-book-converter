@@ -1,0 +1,47 @@
+{
+  "format_version": 1,
+  "id": "ho06_footnotes",
+  "pdf": "pdfs/ho06_footnotes.pdf",
+  "source": "synthetic holdout (engine/gold/holdout/generate.py)",
+  "description": "Two A5 pages of Times prose with superscript footnote markers and 8pt footnotes under a short rule at the bottom of each page.",
+  "notes": "Convention: footnote markers stay in the text as plain digits glued to the preceding character ('hand.1 The format'). Each footnote is a 'p' block placed after the body text of the page it belongs to and before the next page's body; its own number is kept as a plain leading digit ('1 The oldest example ...'). No paragraph crosses a page break in this document.",
+  "pages": 2,
+  "blocks": [
+    {
+      "type": "h1",
+      "text": "A Short History of the Chore Chart"
+    },
+    {
+      "type": "p",
+      "text": "Long before shared calendars, families relied on a sheet of paper pinned to the kitchen wall. Each column held a name, each row a day, and a tick meant the job was done.1 The format survived because anyone could read it at a glance, including children who could not yet read full sentences."
+    },
+    {
+      "type": "p",
+      "text": "In the nineteen-fifties, magazines began printing ready-made charts with cheerful illustrations.2 They were meant to be cut out and filled in by hand, and many households kept using the same chart for years, crossing out names as children left home and adding new ones as grandchildren arrived for the holidays."
+    },
+    {
+      "type": "p",
+      "text": "1 The oldest example in our small collection dates from 1931 and is drawn on the back of a calendar page."
+    },
+    {
+      "type": "p",
+      "text": "2 Several of these magazine charts are reproduced in the appendix with the publishers' permission."
+    },
+    {
+      "type": "p",
+      "text": "Today the chart is more often an app than a sheet of paper, yet the underlying idea has hardly changed.3 What matters is that the work is visible and that everyone agrees on what done means."
+    },
+    {
+      "type": "h2",
+      "text": "What the Old Charts Teach"
+    },
+    {
+      "type": "p",
+      "text": "The most durable charts were simple. They listed few tasks, used large handwriting and were placed where everybody passed several times a day."
+    },
+    {
+      "type": "p",
+      "text": "3 A survey of thirty families in our neighbourhood found paper charts in eleven kitchens."
+    }
+  ]
+}

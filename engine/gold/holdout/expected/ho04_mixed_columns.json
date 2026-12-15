@@ -1,0 +1,66 @@
+{
+  "format_version": 1,
+  "id": "ho04_mixed_columns",
+  "pdf": "pdfs/ho04_mixed_columns.pdf",
+  "source": "synthetic holdout (engine/gold/holdout/generate.py)",
+  "description": "A4 page: full-width single-column intro, then a two-column body with unequal column widths (62% / 38%) and a paragraph continuing into the narrow column.",
+  "notes": "Reading order: title and intro, then the wide left column top to bottom, then the narrow right column. The paragraph broken at the bottom of the left column continues at the top of the right column at a different line width; it is ONE block.",
+  "pages": 1,
+  "blocks": [
+    {
+      "type": "h1",
+      "text": "A Year of Shared Chores"
+    },
+    {
+      "type": "p",
+      "text": "Twelve months ago our household of four adults agreed to try something modest: every task that kept the flat running would be written down once, given an owner, and reviewed on the first Sunday of each month. This report describes what happened."
+    },
+    {
+      "type": "p",
+      "text": "None of us expected the list to be finished, and it never was. The point was to see the work clearly, so that nobody had to carry an invisible share of it."
+    },
+    {
+      "type": "h2",
+      "text": "What Changed"
+    },
+    {
+      "type": "p",
+      "text": "The first surprise was how many tasks had never been spoken about at all. Renewing the building insurance, descaling the kettle, checking the date on the fire extinguisher and booking the chimney sweep had each been quietly handled by one person for years, and writing them down made that person visibly relieved."
+    },
+    {
+      "type": "p",
+      "text": "The second surprise was that ownership mattered more than fairness. Splitting every task in equal parts produced endless negotiation, while giving each task a single owner, and letting owners swap freely, settled most disagreements within the first month."
+    },
+    {
+      "type": "p",
+      "text": "By the spring the list had grown to ninety items. Roughly a third of them happen weekly, a third monthly, and the rest only once or twice a year, which is exactly the group that used to be forgotten until something broke."
+    },
+    {
+      "type": "p",
+      "text": "Not every change stuck. A colour-coded wall chart lasted six weeks before it was quietly taken down, and a reward system for the teenagers was dropped after a single month because it created more bookkeeping than it saved. Both experiments taught us that the simplest format, a plain printed list on the fridge door, was the one people actually read and kept up to date without being reminded."
+    },
+    {
+      "type": "h2",
+      "text": "What We Learned"
+    },
+    {
+      "type": "p",
+      "text": "Reviews work best when they are short. Ten minutes over breakfast, with the list printed on one page, kept the habit alive long after the novelty faded. Longer meetings were tried twice and abandoned both times because they turned into arguments about the past rather than plans for the next month."
+    },
+    {
+      "type": "p",
+      "text": "A task without a date is a wish. Every recurring item now carries the month it is due, and the printed list is sorted by that month rather than by room or by person."
+    },
+    {
+      "type": "p",
+      "text": "Finally, it helped to celebrate removing tasks. Cancelling an unused subscription or giving away a rarely used appliance shortened the list for good, and those small wins were noted in the margin each month."
+    },
+    {
+      "type": "p",
+      "text": "We will keep the list for another year. The next experiment is to share it with the neighbours who look after our plants and post while we travel, so that they know which jobs cannot wait until we are back."
+    }
+  ],
+  "split_across_columns": [
+    11
+  ]
+}

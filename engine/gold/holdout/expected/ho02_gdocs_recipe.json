@@ -1,0 +1,95 @@
+{
+  "format_version": 1,
+  "id": "ho02_gdocs_recipe",
+  "pdf": "pdfs/ho02_gdocs_recipe.pdf",
+  "source": "synthetic holdout (engine/gold/holdout/generate.py)",
+  "description": "Google-Docs-style Spanish recipe export: 26pt title, emoji-led 20pt section labels, • ingredient lists, wrapped '1.' steps, bold run-in 'Consejo:'/'Nota:' paragraphs.",
+  "notes": "Emoji are real characters in the text layer and stay in the heading text, separated from the label by one space ('🌿 Introducción'). Headings are NOT bold (Google Docs default styles): title h1 26pt, section labels h2 20pt, 'Para servir' h3 14pt bold. Each ingredient and each step is one 'li' (markers stripped); the run-in 'Consejo:' and 'Nota:' paragraphs are 'p', not headings.",
+  "pages": 1,
+  "blocks": [
+    {
+      "type": "h1",
+      "text": "Crema de calabaza asada"
+    },
+    {
+      "type": "h2",
+      "text": "🌿 Introducción"
+    },
+    {
+      "type": "p",
+      "text": "Esta crema es nuestra cena favorita de otoño: se prepara con verduras de temporada, se puede dejar hecha el domingo y aguanta bien en la nevera para las noches con menos tiempo."
+    },
+    {
+      "type": "h2",
+      "text": "📝 Ingredientes"
+    },
+    {
+      "type": "li",
+      "text": "1 kg de calabaza pelada y cortada en dados"
+    },
+    {
+      "type": "li",
+      "text": "2 zanahorias medianas"
+    },
+    {
+      "type": "li",
+      "text": "1 cebolla dulce"
+    },
+    {
+      "type": "li",
+      "text": "750 ml de caldo de verduras"
+    },
+    {
+      "type": "li",
+      "text": "100 ml de nata para cocinar o bebida de avena"
+    },
+    {
+      "type": "li",
+      "text": "Sal, pimienta negra y una pizca de nuez moscada"
+    },
+    {
+      "type": "h3",
+      "text": "Para servir"
+    },
+    {
+      "type": "li",
+      "text": "Pipas de calabaza tostadas"
+    },
+    {
+      "type": "li",
+      "text": "Un chorrito de aceite de oliva virgen extra"
+    },
+    {
+      "type": "h2",
+      "text": "🍲 Preparación"
+    },
+    {
+      "type": "li",
+      "text": "Precalienta el horno a 200 °C y forra una bandeja grande con papel de hornear."
+    },
+    {
+      "type": "li",
+      "text": "Reparte la calabaza, las zanahorias y la cebolla en la bandeja, riégalas con un poco de aceite y ásalas durante 35 minutos, hasta que los bordes estén bien dorados."
+    },
+    {
+      "type": "li",
+      "text": "Pasa las verduras a una olla, añade el caldo caliente y cocina a fuego medio otros diez minutos para que los sabores se mezclen."
+    },
+    {
+      "type": "li",
+      "text": "Tritura con la batidora, incorpora la nata y ajusta de sal, pimienta y nuez moscada."
+    },
+    {
+      "type": "p",
+      "text": "Consejo: si la crema queda demasiado espesa, añade caldo poco a poco mientras trituras; si queda líquida, déjala reducir unos minutos sin tapa."
+    },
+    {
+      "type": "h2",
+      "text": "💡 Variaciones"
+    },
+    {
+      "type": "p",
+      "text": "Nota: puedes sustituir la calabaza por boniato o añadir una manzana asada para darle un toque dulce. La crema se conserva tres días en la nevera y se congela sin problema en raciones individuales."
+    }
+  ]
+}

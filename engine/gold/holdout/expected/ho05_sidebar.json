@@ -1,0 +1,71 @@
+{
+  "format_version": 1,
+  "id": "ho05_sidebar",
+  "pdf": "pdfs/ho05_sidebar.pdf",
+  "source": "synthetic holdout (engine/gold/holdout/generate.py)",
+  "description": "A4 page with a main column and a grey boxed sidebar ('At a Glance') beside its middle; sidebar lines share baselines with main-column lines.",
+  "notes": "Convention: a sidebar / boxed callout is read AFTER all main-column text of the page on which it appears (like an aside that a screen reader reaches after the main flow). Its title is h3, its paragraphs p, its bullets li. The main-column paragraphs that run beside the box are each one block and are not interrupted by sidebar text.",
+  "pages": 1,
+  "blocks": [
+    {
+      "type": "h1",
+      "text": "Keeping a Home Inventory"
+    },
+    {
+      "type": "p",
+      "text": "A home inventory is a plain record of what you own, where it is and roughly what it would cost to replace. Most households only think about one after a burst pipe or a burglary, when it is far harder to remember what was in each cupboard."
+    },
+    {
+      "type": "p",
+      "text": "The good news is that an inventory does not need to be complete to be useful. A list that covers the expensive items and the things that would be hard to replace already makes an insurance claim much simpler."
+    },
+    {
+      "type": "h2",
+      "text": "Room by Room"
+    },
+    {
+      "type": "p",
+      "text": "Start with the room you use most and work clockwise from the door. Photograph each wall, then open the cupboards and photograph the shelves. Note serial numbers for electronics and keep receipts for anything bought in the last few years."
+    },
+    {
+      "type": "p",
+      "text": "Bedrooms and the kitchen usually take longest. Storage rooms and the attic can wait for a second weekend, as long as the boxes are labelled clearly enough to be listed later."
+    },
+    {
+      "type": "h2",
+      "text": "Keeping It Current"
+    },
+    {
+      "type": "p",
+      "text": "Once the first version exists, keeping it current is a matter of habit. Add new purchases on the day they arrive, and remove items when they are sold or given away. A quick review once a year, perhaps when the insurance is renewed, catches anything that slipped through."
+    },
+    {
+      "type": "p",
+      "text": "Store one copy outside the home, for example with a relative or in an encrypted online folder, so that the record survives the same event that damages the house."
+    },
+    {
+      "type": "h3",
+      "text": "At a Glance"
+    },
+    {
+      "type": "p",
+      "text": "An inventory protects you when something goes wrong, and it takes less time than most people expect."
+    },
+    {
+      "type": "li",
+      "text": "Photograph every room and cupboard"
+    },
+    {
+      "type": "li",
+      "text": "Record serial numbers and receipts"
+    },
+    {
+      "type": "li",
+      "text": "Keep a copy outside the home"
+    },
+    {
+      "type": "p",
+      "text": "Review the list once a year, when the policy renews."
+    }
+  ]
+}

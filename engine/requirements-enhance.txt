@@ -1,0 +1,3 @@
+# Optional: only needed for the AI enhancer with a real model (--enhance anthropic).
+# The parser, tests and CI do not need it. See docs/ai_enhancer.md.
+anthropic>=2.21.0,<3.0.0

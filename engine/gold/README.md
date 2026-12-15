@@ -9,6 +9,7 @@ after every parser change in Phase 1, and for the later AI enhancer pass.
 ./dev score --json               # full machine-readable report
 ./dev score --doc b_two_column   # one document (repeatable)
 ./dev score --no-private         # skip local private documents
+./dev score --set holdout        # the holdout set (see "Holdout set"; orchestrator only)
 ```
 
 The command always exits 0. It produces a report and does not fail builds. Scoring code lives in
@@ -24,6 +25,7 @@ The command always exits 0. It produces a report and does not fail builds. Scori
 | `expected/<id>.json` | Ground truth for labelled documents. |
 | `generate.py` | Deterministic generator that writes each synthetic PDF and its expected JSON from a single spec. |
 | `BASELINE.md` | Recorded baseline scores. |
+| `thresholds.json` | Minimum MEAN metrics per set for the CI quality gate (`scripts/check_scores.py`). |
 
 Regenerate the synthetic set (byte-stable: running it twice yields identical files):
 
@@ -162,8 +164,102 @@ books, printed third-party pages) are **never committed**. Put them in `engine/g
 
 A committed document whose PDF is absent is reported as `missing_pdf`, and the run continues.
 
+## Holdout set
+
+`holdout/` is a second set of 12 synthetic documents that are harder than the gold set and use
+layouts the gold set does not contain. It exists to detect **overfitting**. Parser work in a phase
+is measured against the gold set. The holdout set is scored only by the orchestrator at the end
+of the phase. If the parser improves on gold but not on holdout, the heuristics are tuned to the
+gold documents rather than to PDFs in general.
+
+Rules:
+
+- Parser authors do not open, score or tune against `holdout/` during a phase. Treat it like a
+  test set in machine learning. A heuristic that only exists to pass one holdout case defeats
+  its purpose.
+- `./dev score --set holdout [--pipeline v2] [--json] [--doc ID]` scores it.
+- **Lifecycle.** Once a holdout set has been used to accept a phase it is no longer blind: it
+  becomes part of the regression suite (CI's quality gate runs it on every push, see
+  `thresholds.json`). Before the next phase that substantially changes the parser (e.g. OCR, new
+  layout heuristics), generate a *fresh* holdout set with new cases, keep it out of the parser
+  authors' hands until that phase ends, then retire it into the regression suite the same way.
+  The Phase 1 holdout (`ho01`-`ho12`) was retired this way on 2026-12-15.
+  `scoring.run(..., doc_set="holdout")` does the same from Python. Private documents are never
+  discovered for the holdout set. Its `MEAN (labelled)` is a separate number and is never mixed
+  with the gold aggregate.
+- The format, normalization (N1–N5) and metrics are exactly those described above.
+- Regenerate it (byte-stable) with
+  `PYTHONPATH=engine venv/bin/python engine/gold/holdout/generate.py`. The generator imports
+  constants and helpers from `../generate.py`, but does not change that file's output.
+  `holdout/BASELINE.md` records the first scores.
+- `holdout/.gitignore` allowlists the holdout PDFs by name, because the root `.gitignore` ignores
+  every `*.pdf`.
+- All content is original and written for this set. It does not reproduce any real book or
+  document.
+
+| id | pages | exercises |
+|---|---|---|
+| `ho01_spanish_prose` | 2 | Spanish prose in Times: accents, `ñ`, `¿ ¡`, soft line-end hyphenation inside Spanish words, a real compound (`calidad-precio`), h1/h2 |
+| `ho02_gdocs_recipe` | 1 | Google-Docs-style export: non-bold 26pt title, emoji-led 20pt section labels (`🌿 Introducción`), `•` ingredient lists, wrapped `1.` steps, bold run-in `Consejo:` / `Nota:` paragraphs |
+| `ho03_newsletter` | 1 | Letter-size newsletter: full-width masthead (written last in the content stream), three columns, a full-width image band with caption, three more columns, and a footer |
+| `ho04_mixed_columns` | 1 | Full-width single-column intro, then two columns of unequal width (62% / 38%), with a paragraph continuing into the narrow column |
+| `ho05_sidebar` | 1 | Main column plus a grey boxed sidebar whose lines share baselines with the main text |
+| `ho06_footnotes` | 2 | Superscript footnote markers in the body text and 8pt footnotes under a rule at the bottom of each page |
+| `ho07_drop_cap` | 2 | Two chapters, each starting with a 44pt drop cap over three indented lines |
+| `ho08_nested_lists` | 1 | Numbered list with nested bullet sub-items (two levels, some wrapping), and a lettered `a)` list |
+| `ho09_numbered_headings` | 2 | Numbered headings `1 Introduction`, `1.1 Scope` at three levels, where the level-3 headings are bold at body size; one h2 is orphaned at the bottom of page 1 |
+| `ho10_title_page` | 3 | Centred title page (title, subtitle, author), then running headers alternating left/right, `Page N of M` footers, and a paragraph that crosses a page break |
+| `ho11_image_grid` | 2 | Two images side by side, each with a caption below (the captions share baselines), and a page with only a full-width image and its caption |
+| `ho12_justified_columns` | 1 | Two justified columns drawn word by word without space glyphs, with a paragraph that continues from the bottom of column 1 to the top of column 2 |
+
+### Conventions for layouts the gold set does not cover
+
+Each expected file's `notes` field restates the convention for that document.
+
+- **Sidebars and boxed callouts** (`ho05`): the sidebar is read **after all main-column text of
+  the page it is on**. This is how a screen reader presents an `<aside>` that follows the main
+  flow, and it keeps every main-column paragraph unbroken. The sidebar title is `h3`, its text
+  is `p` and its bullets are `li`.
+- **Footnotes** (`ho06`):
+  - A footnote marker stays in the body text as a plain digit, attached to the preceding
+    character with no space (`... was done.1 The format ...`).
+  - Each footnote is one `p` block. It comes after the body text of its page and before the
+    body text of the next page.
+  - A footnote keeps its own number as a plain leading digit (`1 The oldest example ...`). N5
+    does not strip a bare digit.
+  - In this document no paragraph crosses a page break, so this position is never ambiguous.
+- **Drop caps** (`ho07`): the large initial is joined to the rest of its word with no space
+  (`T` + `he spare room` gives `The spare room`). It is not a heading and not a separate block.
+- **Title pages** (`ho10`): the title is `h1`, and the subtitle and author line are `p`.
+- **Running headers** (`ho10`): they are furniture even when their text equals a heading. The
+  page-3 header `Beginnings` is dropped, while the `Beginnings` h2 is kept.
+- **Nested and lettered lists** (`ho08`): every item at either level is one `li`, in visual order
+  (each parent, then its children). The format has no nesting. Letter markers (`a)`) are not
+  part of the text. N5 does not strip them, so the parser must.
+- **Emoji** (`ho02`): emoji are real characters in the text layer. They stay in the heading text,
+  separated from the label by one space (`🌿 Introducción`).
+- **Multi-band pages** (`ho03`, `ho11`): read the bands from top to bottom, and the columns
+  within a band from left to right. A grid image comes before its caption, and the left
+  image/caption pair comes before the right one.
+- **Optional informational keys**: `hyphenated_breaks` lists the words the generator actually
+  broke at a line end, and `split_across_pages` / `split_across_columns` give the indices of the
+  blocks that cross a break.
+
 ## Baseline caveat
 
 `BASELINE.md` records scores for the parser at a given commit. Work on heuristics that happens on
 another branch (Phase 0 runs in parallel) may shift these numbers once merged. Re-run
 `./dev score` after merging, and record a new baseline rather than comparing across branches.
+
+## Quality gate
+
+`scripts/check_scores.py` scores the gold and holdout sets with the v2 parser (no private
+documents) and fails when a MEAN metric drops below its minimum in `thresholds.json`, or when a
+document crashes. CI runs it in the `quality` job. The minimums sit about 0.02 below the Phase 1
+results and never below the acceptance targets stored in the same file. Raise them when the
+parser improves.
+
+```
+PYTHONPATH=engine venv/bin/python scripts/check_scores.py                # gold + holdout
+PYTHONPATH=engine venv/bin/python scripts/check_scores.py --set holdout
+```

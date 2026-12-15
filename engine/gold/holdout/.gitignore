@@ -1,0 +1,15 @@
+# The root .gitignore ignores every *.pdf (this repository is public). The holdout PDFs are
+# synthetic, written by generate.py, and allowlisted BY NAME so that any other PDF dropped
+# here is still ignored. Add new ones here when generate.py grows.
+!pdfs/ho01_spanish_prose.pdf
+!pdfs/ho02_gdocs_recipe.pdf
+!pdfs/ho03_newsletter.pdf
+!pdfs/ho04_mixed_columns.pdf
+!pdfs/ho05_sidebar.pdf
+!pdfs/ho06_footnotes.pdf
+!pdfs/ho07_drop_cap.pdf
+!pdfs/ho08_nested_lists.pdf
+!pdfs/ho09_numbered_headings.pdf
+!pdfs/ho10_title_page.pdf
+!pdfs/ho11_image_grid.pdf
+!pdfs/ho12_justified_columns.pdf
