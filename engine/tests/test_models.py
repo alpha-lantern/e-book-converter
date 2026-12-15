@@ -317,3 +317,57 @@ def test_codex_block_new_field_validation():
         CodexBlock(type="h1", content="x", bbox=bbox, level=7)
     with pytest.raises(ValidationError):
         CodexBlock(type="image", content="", bbox=bbox, aspect_ratio=0)
+
+
+# --------------------------------------------------------------- v2 manifest additions
+
+
+def _bbox():
+    return CodexBBox(x0=0, y0=0, x1=1, y1=1)
+
+
+def test_li_block_with_list_info_round_trips():
+    from codex_engine.models import CodexListInfo
+
+    block = CodexBlock(type=CodexBlockType.LI, content="item", bbox=_bbox(),
+                       list=CodexListInfo(ordered=True, list_id=3, depth=1))
+    data = json.loads(block.model_dump_json())
+    assert data["type"] == "li"
+    assert data["list"] == {"ordered": True, "list_id": 3, "depth": 1}
+    assert CodexBlock.model_validate(data).list.list_id == 3
+
+
+def test_caption_block_type():
+    block = CodexBlock(type="caption", content="Figure 1", bbox=_bbox())
+    assert block.type == CodexBlockType.CAPTION
+
+
+def test_list_info_is_omitted_when_unset():
+    data = json.loads(CodexBlock(type=CodexBlockType.P, content="x", bbox=_bbox()).model_dump_json())
+    assert "list" not in data
+
+
+@pytest.mark.parametrize("bad", [{"ordered": True, "list_id": -1}, {"ordered": True, "list_id": 1, "depth": -1},
+                                 {"ordered": True, "list_id": 1, "depth": 99}, {"list_id": 1}])
+def test_list_info_rejects_invalid(bad):
+    with pytest.raises(ValidationError):
+        CodexBlock(type=CodexBlockType.LI, content="x", bbox=_bbox(), list=bad)
+
+
+def test_meta_warnings_default_empty_and_omitted():
+    meta = CodexMeta(title="T", author="A", base_size=12)
+    assert meta.warnings == []
+    assert "warnings" not in json.loads(meta.model_dump_json())
+
+
+def test_meta_warnings_serialized_when_present():
+    meta = CodexMeta(title="T", author="A", base_size=12, warnings=["no_text_layer: pages 1-2"])
+    assert json.loads(meta.model_dump_json())["warnings"] == ["no_text_layer: pages 1-2"]
+
+
+def test_old_manifest_without_new_fields_still_validates():
+    old = {"version": "0.1.0", "meta": {"title": "T", "author": "A", "base_size": 12, "chapters": []},
+           "blocks": [{"type": "p", "content": "x", "page": 1, "bbox": {"x0": 0, "y0": 0, "x1": 1, "y1": 1}}],
+           "assets": {}}
+    m = CodexManifest.model_validate(old)
+    assert m.meta.warnings == [] and m.blocks[0].list is None

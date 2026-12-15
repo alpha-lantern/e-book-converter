@@ -15,6 +15,8 @@ class CodexBlockType(str, Enum):
     P = "p"
     IMAGE = "image"
     WIDGET = "widget"
+    LI = "li"
+    CAPTION = "caption"
 
 
 class CodexBBox(BaseModel):
@@ -43,6 +45,22 @@ def _is_none(value: Any) -> bool:
     return value is None
 
 
+def _is_empty(value: Any) -> bool:
+    return not value
+
+
+class CodexListInfo(BaseModel):
+    """List membership of an `li` block.
+
+    Consecutive `li` blocks with the same `list_id` form one list; `depth`
+    nests items (0 = top level). The printed marker is not stored: the reader
+    renders native <ul>/<ol> markers.
+    """
+    ordered: bool
+    list_id: int = Field(ge=0)
+    depth: int = Field(default=0, ge=0, le=8)
+
+
 class CodexBlock(BaseModel):
     """A block of content in a codex.
 
@@ -64,6 +82,9 @@ class CodexBlock(BaseModel):
     aspect_ratio: Optional[float] = Field(default=None, gt=0, exclude_if=_is_none)
     # Widget blocks: free-form widget configuration (e.g. widget_type, video_id).
     properties: Optional[dict[str, Any]] = Field(default=None, exclude_if=_is_none)
+    # List item blocks (`li`): list membership and nesting depth.
+    # Declared last on purpose: the field name shadows the builtin `list` in the class body.
+    list: Optional[CodexListInfo] = Field(default=None, exclude_if=_is_none)
 
 
 class CodexSEO(BaseModel):
@@ -89,6 +110,9 @@ class CodexMeta(BaseModel):
     base_size: float
     chapters: list[CodexChapter] = Field(default_factory=list)
     seo: CodexSEO = Field(default_factory=CodexSEO)
+    # Problems found while parsing, as "code: message" strings (same format as the
+    # v2 pipeline's ir.Document.warnings, e.g. "no_text_layer: ..."). Omitted when empty.
+    warnings: list[str] = Field(default_factory=list, exclude_if=_is_empty)
 
 
 class BlockMap(Mapping[UUID, CodexBlock]):
