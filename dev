@@ -32,12 +32,17 @@ show_help() {
 Project Codex - Developer CLI
 
 Usage:
-  ./dev parse <pdf_file> [output.json]   Parse a PDF into a Codex JSON manifest
+  ./dev parse <pdf_file> [output.json] [options]
+                                         Parse a PDF into a Codex JSON manifest (v2 parser).
+                                         Options: --pipeline v1|v2, --enhance none|simulated|anthropic,
+                                         --enhance-model MODEL
   ./dev reader                           Start the Astro Reader preview dev server
   ./dev admin                            Launch Flutter Admin Dashboard (Web release mode)
   ./dev export <manifest.json>           Package an E-book into a standalone PWA zip
   ./dev test                             Run all unit test suites (Python & Flutter)
-  ./dev score [--json] [--doc ID]        Score the parser against the gold set (engine/gold)
+  ./dev score [--json] [--doc ID] [--no-private] [--set gold|holdout]
+              [--pipeline v1|v2] [--enhance none|simulated|anthropic]
+                                         Score the parser against the gold set (engine/gold)
   ./dev help                             Display this help message
 
 Examples:
@@ -53,15 +58,21 @@ case "$1" in
     parse)
         if [ -z "$2" ]; then
             echo "Error: Please specify a PDF file path."
-            echo "Usage: ./dev parse <pdf_file> [output.json]"
+            echo "Usage: ./dev parse <pdf_file> [output.json] [options]"
             exit 1
         fi
         PDF_PATH="$2"
-        OUT_PATH="${3:-manifest.json}"
+        shift 2
+        # Optional output path, then any parser options (e.g. --pipeline v1, --enhance simulated).
+        OUT_PATH="manifest.json"
+        if [ -n "$1" ] && [ "${1#-}" = "$1" ]; then
+            OUT_PATH="$1"
+            shift
+        fi
         ensure_venv
         export PYTHONPATH="$PROJECT_ROOT/engine:$PYTHONPATH"
         echo "Parsing PDF '$PDF_PATH' -> '$OUT_PATH'..."
-        python3 -m codex_engine.main "$PDF_PATH" --output "$OUT_PATH" --pretty
+        python3 -m codex_engine.main "$PDF_PATH" --output "$OUT_PATH" --pretty "$@"
         echo "Successfully generated $OUT_PATH"
         ;;
 

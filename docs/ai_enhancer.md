@@ -11,7 +11,8 @@ change the book's words.
 ## Privacy
 
 - **Opt-in only.** The enhancer runs only when it is explicitly enabled (for example
-  `pipeline.run(pdf, enhancer=...)` or `./dev score --enhance anthropic`). The default is off.
+  `pipeline.run(pdf, enhancer=...)`, `./dev parse book.pdf --enhance anthropic` or
+  `./dev score --enhance anthropic`). The default is off.
 - **Nothing is sent when it is disabled.** With the enhancer off (the default), no network call is
   made and the `anthropic` package is never imported. The simulated mode (`--enhance simulated`)
   is also fully offline.
@@ -29,6 +30,39 @@ change the book's words.
   consent, and leave the enhancer off for books without it.
 - Data sent to the API is processed under the key owner's agreement with Anthropic (including
   its retention terms). Check that agreement before enabling the enhancer for client books.
+
+## Command line
+
+```bash
+./dev parse book.pdf manifest.json --enhance simulated     # offline, deterministic
+./dev parse book.pdf manifest.json --enhance anthropic     # sends block text to the Claude API
+./dev parse book.pdf manifest.json --enhance anthropic --enhance-model <model-id>
+./dev score --no-private --enhance simulated
+```
+
+- `--enhance` takes `none` (default), `simulated` or `anthropic`; `--enhance-model` picks the
+  model for `anthropic` (default: `DEFAULT_MODEL` in `enhance.py`).
+- The enhancer needs the v2 pipeline: `--enhance` with `--pipeline v1` (or `CODEX_PIPELINE=v1`)
+  is a usage error.
+- If `anthropic` is requested but `ANTHROPIC_API_KEY` is not set or the `anthropic` package is
+  not installed, `parse` prints a warning and converts the book without the enhancer.
+- After an enhanced run, `parse` prints the chunks sent, operations applied and rejected, token
+  usage and the estimated cost.
+
+## Hosted pipeline (not wired yet)
+
+The hosted parse workflow (`.github/workflows/parse.yml`) does **not** pass `--enhance` and has no
+`ANTHROPIC_API_KEY` secret, so hosted conversions never call the API today. It will be wired in a
+later phase, together with the editor:
+
+1. The editor asks the book's owner for consent before the first enhanced conversion of that
+   book (opt-in, off by default) and records the decision per book in the database.
+2. The trigger function only requests an enhanced run for books with recorded consent, and passes
+   that as a strictly validated flag (an allowlisted value, never free text) in the dispatch payload.
+3. `parse.yml` maps the flag to `--enhance anthropic` and exposes the API key only to that parse
+   step, as a repository secret. Without consent, or without the key, the book is converted
+   without the enhancer exactly as today.
+4. The usage and cost summary is recorded with the job so spending can be tracked per book.
 
 ## Cost controls
 
