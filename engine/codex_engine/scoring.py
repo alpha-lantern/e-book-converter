@@ -493,19 +493,40 @@ def main(argv: Optional[list[str]] = None) -> int:
                     help="skip documents auto-discovered in <gold-dir>/private/")
     ap.add_argument("--pipeline", choices=["v1", "v2"], default=None,
                     help="parser pipeline to score (default: $CODEX_PIPELINE or v1)")
+    ap.add_argument("--enhance", choices=["none", "simulated", "anthropic"], default="none",
+                    help="optional AI enhancer stage (v2 only). 'anthropic' sends block text to the "
+                         "Claude API (private/ docs too, unless --no-private) and needs ANTHROPIC_API_KEY "
+                         "(default: none)")
     args = ap.parse_args(argv)
     converter = None
     if args.pipeline:
         from functools import partial
         from .main import convert
         converter = partial(convert, pipeline=args.pipeline)
+    enhancer = None
+    if args.enhance != "none":
+        if args.pipeline == "v1":
+            ap.error("--enhance needs --pipeline v2")
+        from .pipeline import run as run_v2
+        from .pipeline.enhance import EnhancerUnavailable, build_enhancer
+        try:
+            enhancer = build_enhancer(args.enhance)
+        except EnhancerUnavailable as exc:
+            ap.error(f"--enhance {args.enhance}: {exc}")
+        args.pipeline = "v2"
+        converter = lambda pdf: run_v2(pdf, enhancer=enhancer).manifest  # noqa: E731
     report = run(args.gold_dir, args.doc, converter=converter, include_private=not args.no_private)
     report["pipeline"] = args.pipeline or __import__("codex_engine.main", fromlist=["default_pipeline"]).default_pipeline()
+    if enhancer is not None:
+        report["enhance"] = {"mode": args.enhance, "model": enhancer.client.model,
+                             "usage": enhancer.total_usage.as_dict()}
     if args.json:
         json.dump(report, sys.stdout, indent=2, ensure_ascii=False)
         sys.stdout.write("\n")
     else:
         print(f"pipeline: {report['pipeline']}")
+        if enhancer is not None:
+            print(f"enhance: {args.enhance} ({enhancer.client.model}), usage: {report['enhance']['usage']}")
         print(render_table(report))
         print("\nLegend: text = word-multiset F1 (recall/precision); seg = block-boundary F1 "
               "(precision/recall); head = heading F1 with level (precision/recall); order = share "
