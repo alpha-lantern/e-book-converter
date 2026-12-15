@@ -4,9 +4,6 @@ import DynamicReader from '../components/DynamicReader';
 import mockManifest from '../fixtures/mock_manifest.json';
 import { loadManifest } from '../utils/manifestLoader';
 
-const supabaseUrl = import.meta.env.PUBLIC_SUPABASE_URL || 'https://nlucbgajcftcnzjqcavn.supabase.co';
-const supabaseAnonKey = import.meta.env.PUBLIC_SUPABASE_ANON_KEY || 'sb_publishable_ONmVzK26KPvSfs8pAny2cQ_RyT6rofG';
-
 const fallbackManifest = await loadManifest(mockManifest);
 ---
 
@@ -14,7 +11,5 @@ const fallbackManifest = await loadManifest(mockManifest);
   <DynamicReader
     client:only="react"
     initialManifest={fallbackManifest}
-    supabaseUrl={supabaseUrl}
-    supabaseAnonKey={supabaseAnonKey}
   />
 </Layout>
