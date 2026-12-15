@@ -425,23 +425,10 @@
       "additionalProperties": true,
       "title": "Assets",
       "type": "object"
-    },
-    "block_map": {
-      "additionalProperties": {
-        "$ref": "#/$defs/CodexBlock"
-      },
-      "description": "Returns a cached mapping of block IDs for O(1) lookups during synthesis.",
-      "propertyNames": {
-        "format": "uuid"
-      },
-      "readOnly": true,
-      "title": "Block Map",
-      "type": "object"
     }
   },
   "required": [
-    "meta",
-    "block_map"
+    "meta"
   ],
   "title": "CodexManifest",
   "type": "object"

@@ -79,6 +79,4 @@ export interface CodexManifest {
   meta: CodexMeta;
   blocks?: Array<CodexBlock>;
   assets?: Record<string, unknown>;
-  /** Returns a cached mapping of block IDs for O(1) lookups during synthesis. */
-  block_map: Record<string, CodexBlock>;
 }
