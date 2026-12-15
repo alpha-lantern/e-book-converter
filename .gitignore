@@ -194,6 +194,9 @@ poetry.lock
 .dmypy.json
 dmypy.json
 
+# Locally parsed manifest previewed by `./dev reader` (may contain a client's book).
+reader/src/fixtures/local_manifest.json
+
 # Generated test artifacts
 scripts/*.pdf
 test.pdf
