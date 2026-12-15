@@ -1,20 +1,18 @@
 ---
 import Layout from '../layouts/Layout.astro';
 import DynamicReader from '../components/DynamicReader';
-import mockManifest from '../fixtures/mock_manifest.json';
+import { bundledManifest } from '../utils/bundledManifest';
 import { loadManifest } from '../utils/manifestLoader';
 
 // Load the manifest using the loader utility.
 const manifestUrl = import.meta.env.PUBLIC_MANIFEST_URL;
-const manifest = await loadManifest(manifestUrl || mockManifest);
+const manifest = await loadManifest(manifestUrl || bundledManifest);
 const { meta } = manifest;
 
-const supabaseUrl = import.meta.env.PUBLIC_SUPABASE_URL || 'https://nlucbgajcftcnzjqcavn.supabase.co';
-const supabaseAnonKey = import.meta.env.PUBLIC_SUPABASE_ANON_KEY || 'sb_publishable_ONmVzK26KPvSfs8pAny2cQ_RyT6rofG';
 
 // SEO Metadata Extraction
 const seoTitle = meta.seo?.title || meta.title;
-const seoDescription = meta.seo?.description || meta.description;
+const seoDescription = meta.seo?.description || meta.description || undefined;
 const seoKeywords = meta.seo?.keywords;
 ---
 
@@ -22,7 +20,5 @@ const seoKeywords = meta.seo?.keywords;
 	<DynamicReader
 		client:load
 		initialManifest={manifest}
-		supabaseUrl={supabaseUrl}
-		supabaseAnonKey={supabaseAnonKey}
 	/>
 </Layout>

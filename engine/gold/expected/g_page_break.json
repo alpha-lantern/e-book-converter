@@ -1,0 +1,46 @@
+{
+  "format_version": 1,
+  "id": "g_page_break",
+  "pdf": "pdfs/g_page_break.pdf",
+  "source": "synthetic (engine/gold/generate.py)",
+  "description": "Single-column prose where at least one paragraph continues from one page to the next.",
+  "notes": "No running heads or page numbers. A paragraph broken by a page boundary is still ONE expected block.",
+  "pages": 2,
+  "blocks": [
+    {
+      "type": "h1",
+      "text": "Across the Page"
+    },
+    {
+      "type": "p",
+      "text": "A neighbour offered to water the plants while the family travelled to the coast. Borrowed tools have a way of disappearing into other people's garages for years. The children learned to sort recycling by colour long before they could read the labels. Rain gutters filled with leaves each autumn despite repeated promises to clear them."
+    },
+    {
+      "type": "p",
+      "text": "The family agreed that good enough, done on time, beat perfect and late. Cooking together on Fridays turned a chore into the highlight of the week. The vegetable garden produced more courgettes than anyone could reasonably eat. Plastic containers outnumbered their matching lids by a ratio of three to one."
+    },
+    {
+      "type": "p",
+      "text": "Lists of gift ideas were collected throughout the year rather than in December. Receipts for large purchases were photographed and filed the same day. The kitchen calendar had become a patchwork of sticky notes and half-erased reminders. A simple rota on the fridge ended most arguments about whose turn it was."
+    },
+    {
+      "type": "p",
+      "text": "Every Sunday evening the family sat down to decide who would handle the week's errands. Saturday mornings were reserved for repairs that had been postponed all week. The old recipe book was stained with flour, tomato sauce and decades of careful annotations. The dog insisted on a walk at precisely the moment dinner reached the table."
+    },
+    {
+      "type": "p",
+      "text": "Planning meals in advance meant fewer late-night trips to the corner shop. Seasonal clothes were swapped between wardrobes on the first warm weekend. The landlord promised to repair the dripping tap before the end of the month. Old paint tins accumulated in the shed waiting for a project that never came."
+    },
+    {
+      "type": "p",
+      "text": "Important documents were finally gathered into a single fireproof folder. Doctor appointments, dentist visits and vaccination dates all lived in different apps. Visitors rarely noticed the clutter, yet it weighed on the people who lived there. Moving house revealed boxes that had remained sealed since the previous move."
+    },
+    {
+      "type": "p",
+      "text": "Grandmother kept a handwritten ledger of every birthday in the extended family. The broken shelf in the study held exactly the books nobody wanted to read. Window boxes of geraniums brightened the grey facade of the apartment block. An emergency contact list was taped inside the door of the kitchen cupboard."
+    }
+  ],
+  "split_across_pages": [
+    5
+  ]
+}

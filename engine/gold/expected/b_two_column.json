@@ -1,0 +1,58 @@
+{
+  "format_version": 1,
+  "id": "b_two_column",
+  "pdf": "pdfs/b_two_column.pdf",
+  "source": "synthetic (engine/gold/generate.py)",
+  "description": "Full-width h1, then a two-column body whose column baselines are aligned.",
+  "notes": "Reading order: entire left column, then entire right column, then next page. Aligned baselines mean naive y-clustering merges left and right lines.",
+  "pages": 2,
+  "blocks": [
+    {
+      "type": "h1",
+      "text": "Notes From a Busy Kitchen"
+    },
+    {
+      "type": "p",
+      "text": "Small routines, repeated often, tend to outlast ambitious plans written in a single burst of energy. A simple rota on the fridge ended most arguments about whose turn it was. Packing lunches the night before turned frantic mornings into calm ones. Window boxes of geraniums brightened the grey facade of the apartment block."
+    },
+    {
+      "type": "p",
+      "text": "The heating engineer arrived two hours late and left without fixing the radiator. Cooking together on Fridays turned a chore into the highlight of the week. Morning light filled the narrow balcony where the herbs grew in mismatched clay pots."
+    },
+    {
+      "type": "h2",
+      "text": "Seasonal Habits"
+    },
+    {
+      "type": "p",
+      "text": "Visitors rarely noticed the clutter, yet it weighed on the people who lived there. Grandmother kept a handwritten ledger of every birthday in the extended family. Paying bills on the first of the month removed a surprising amount of background worry. The dog insisted on a walk at precisely the moment dinner reached the table."
+    },
+    {
+      "type": "p",
+      "text": "The pantry was reorganised so that older tins sat in front of newer ones. Writing tasks down did not make them smaller, but it made them easier to share. Taking stock of what already worked was more useful than chasing new systems."
+    },
+    {
+      "type": "p",
+      "text": "The old recipe book was stained with flour, tomato sauce and decades of careful annotations. Planning meals in advance meant fewer late-night trips to the corner shop. The cat claimed the warmest chair in the living room as soon as it was vacated. Grocery shopping took longer than expected because nobody remembered what was already in the pantry."
+    },
+    {
+      "type": "h2",
+      "text": "Keeping Track"
+    },
+    {
+      "type": "p",
+      "text": "Rain gutters filled with leaves each autumn despite repeated promises to clear them. Receipts for large purchases were photographed and filed the same day. Important documents were finally gathered into a single fireproof folder."
+    },
+    {
+      "type": "p",
+      "text": "The kitchen calendar had become a patchwork of sticky notes and half-erased reminders. Moving house revealed boxes that had remained sealed since the previous move. Quiet evenings were spent sorting photographs into albums by year and season. School holidays required a level of coordination usually reserved for airports."
+    },
+    {
+      "type": "p",
+      "text": "Winter coats migrated from the hallway to the attic and back again each year. An emergency contact list was taped inside the door of the kitchen cupboard. A long weekend gave everyone a chance to rest without any plans at all."
+    }
+  ],
+  "split_across_pages": [
+    6
+  ]
+}

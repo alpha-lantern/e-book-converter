@@ -1,0 +1,31 @@
+{
+  "format_version": 1,
+  "id": "h_image_caption",
+  "pdf": "pdfs/h_image_caption.pdf",
+  "source": "synthetic (engine/gold/generate.py)",
+  "description": "An embedded raster image followed by an italic 9pt caption between two paragraphs.",
+  "notes": "Expected: one 'image' block (empty text) then one 'caption' block. A parser without a caption type may emit the caption as 'p'; text and segmentation still score it.",
+  "pages": 1,
+  "blocks": [
+    {
+      "type": "h1",
+      "text": "The Balcony Garden"
+    },
+    {
+      "type": "p",
+      "text": "Bedtime stories grew longer as the children invented their own endings. Paying bills on the first of the month removed a surprising amount of background worry. The car needed new tyres, an oil change and a thorough cleaning of the back seats."
+    },
+    {
+      "type": "image",
+      "text": ""
+    },
+    {
+      "type": "caption",
+      "text": "Figure 1. Herb pots arranged by how often they need watering."
+    },
+    {
+      "type": "p",
+      "text": "Borrowed tools have a way of disappearing into other people's garages for years. Morning light filled the narrow balcony where the herbs grew in mismatched clay pots. The kitchen calendar had become a patchwork of sticky notes and half-erased reminders."
+    }
+  ]
+}

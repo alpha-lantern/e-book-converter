@@ -1,13 +1,17 @@
+from collections.abc import Iterator, Mapping
 from enum import Enum
-from typing import Optional
+from typing import Any, Literal, Optional
 from uuid import UUID, uuid4
-from pydantic import BaseModel, Field, computed_field
+from pydantic import BaseModel, Field, PrivateAttr
 
 class CodexBlockType(str, Enum):
     """Enum for the different types of blocks in a codex."""
     H1 = "h1"
     H2 = "h2"
     H3 = "h3"
+    H4 = "h4"
+    H5 = "h5"
+    H6 = "h6"
     P = "p"
     IMAGE = "image"
     WIDGET = "widget"
@@ -35,14 +39,31 @@ class CodexStyle(BaseModel):
     font_style: Optional[str] = None
 
 
+def _is_none(value: Any) -> bool:
+    return value is None
+
+
 class CodexBlock(BaseModel):
-    """A block of content in a codex."""
+    """A block of content in a codex.
+
+    The optional fields below are only meaningful for some block types and are
+    omitted from serialized output when unset, so text-only manifests stay
+    compact and unchanged.
+    """
     id: UUID = Field(default_factory=uuid4)
     type: CodexBlockType
     content: str
     page: int = 1
     style: CodexStyle = Field(default_factory=CodexStyle)
     bbox: CodexBBox
+    # Heading blocks: explicit level overriding the one implied by `type`.
+    level: Optional[Literal[1, 2, 3, 4, 5, 6]] = Field(default=None, exclude_if=_is_none)
+    # Image blocks: image URL/path, alt text and width/height ratio.
+    src: Optional[str] = Field(default=None, exclude_if=_is_none)
+    alt: Optional[str] = Field(default=None, exclude_if=_is_none)
+    aspect_ratio: Optional[float] = Field(default=None, gt=0, exclude_if=_is_none)
+    # Widget blocks: free-form widget configuration (e.g. widget_type, video_id).
+    properties: Optional[dict[str, Any]] = Field(default=None, exclude_if=_is_none)
 
 
 class CodexSEO(BaseModel):
@@ -70,6 +91,44 @@ class CodexMeta(BaseModel):
     seo: CodexSEO = Field(default_factory=CodexSEO)
 
 
+class BlockMap(Mapping[UUID, CodexBlock]):
+    """
+    Read-only, always-current ``{block.id: block}`` view over a manifest's blocks.
+
+    Lookups are O(1) via a cached id -> index table stored on the manifest. Every
+    hit is verified against the live ``blocks`` list (the block at the cached index
+    must still carry the requested id), so appending, inserting, removing or
+    replacing blocks -- or reassigning ``manifest.blocks`` -- can never return a
+    stale block: a failed check rebuilds the index once (O(n)) and retries.
+    Lookups of ids that are absent therefore cost O(n) each.
+    If several blocks share an id, the last one wins (same as a dict comprehension).
+    """
+
+    __slots__ = ("_manifest",)
+
+    def __init__(self, manifest: "CodexManifest") -> None:
+        self._manifest = manifest
+
+    def __getitem__(self, block_id: UUID) -> CodexBlock:
+        manifest = self._manifest
+        block = manifest._lookup_cached(block_id)
+        if block is None:
+            manifest._rebuild_block_index()
+            block = manifest._lookup_cached(block_id)
+            if block is None:
+                raise KeyError(block_id)
+        return block
+
+    def __iter__(self) -> Iterator[UUID]:
+        return iter(self._manifest._rebuild_block_index())
+
+    def __len__(self) -> int:
+        return len(self._manifest._rebuild_block_index())
+
+    def __repr__(self) -> str:
+        return f"BlockMap({len(self)} blocks)"
+
+
 class CodexManifest(BaseModel):
     """The root container for a codex document."""
     version: str = Field(default_factory=lambda: __import__("codex_engine").__version__)
@@ -77,11 +136,31 @@ class CodexManifest(BaseModel):
     blocks: list[CodexBlock] = Field(default_factory=list)
     assets: dict = Field(default_factory=dict)
 
-    @computed_field
+    # Runtime-only lookup cache: private attrs are never serialized or in the schema.
+    _block_index: dict[UUID, int] = PrivateAttr(default_factory=dict)
+
     @property
-    def block_map(self) -> dict[UUID, CodexBlock]:
-        """Returns a cached mapping of block IDs for O(1) lookups during synthesis."""
-        return {block.id: block for block in self.blocks}
+    def block_map(self) -> BlockMap:
+        """
+        O(1) mapping of block id -> block for lookups during synthesis.
+
+        Not a field: it is excluded from model_dump / JSON output and the JSON
+        schema. The view stays correct when ``blocks`` changes (see BlockMap).
+        """
+        return BlockMap(self)
+
+    def _lookup_cached(self, block_id: UUID) -> Optional[CodexBlock]:
+        index = self._block_index.get(block_id)
+        if index is not None and index < len(self.blocks):
+            block = self.blocks[index]
+            if block.id == block_id:
+                return block
+        return None
+
+    def _rebuild_block_index(self) -> dict[UUID, int]:
+        # Assign a fresh dict (never mutate) so model_copy() siblings don't share state.
+        self._block_index = {block.id: i for i, block in enumerate(self.blocks)}
+        return self._block_index
 
     def to_json(self) -> str:
         """Serialize the manifest to a JSON string."""

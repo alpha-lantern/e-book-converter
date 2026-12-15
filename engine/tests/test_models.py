@@ -1,6 +1,6 @@
 import pytest
 import json
-from uuid import UUID
+from uuid import UUID, uuid4
 from pydantic import ValidationError
 from codex_engine.models import CodexBlock, CodexBlockType, CodexBBox, CodexMeta, CodexManifest, CodexStyle, CodexSEO
 
@@ -168,15 +168,152 @@ def test_codex_manifest_to_json_format():
     # Pydantic 2's model_dump_json() by default has no indentation
     assert "\n" not in json_str
 
-def test_codex_manifest_block_map():
-    """Test the block_map property for O(1) block lookups."""
+def _manifest_with_blocks(n):
     meta = CodexMeta(title="Test", author="Author", base_size=12)
     bbox = CodexBBox(x0=0, y0=0, x1=0, y1=0)
-    block1 = CodexBlock(type=CodexBlockType.P, content="B1", bbox=bbox)
-    block2 = CodexBlock(type=CodexBlockType.P, content="B2", bbox=bbox)
-    manifest = CodexManifest(meta=meta, blocks=[block1, block2])
-    
+    blocks = [CodexBlock(type=CodexBlockType.P, content=f"B{i}", bbox=bbox) for i in range(n)]
+    return CodexManifest(meta=meta, blocks=blocks), blocks
+
+def _new_block(content):
+    return CodexBlock(type=CodexBlockType.P, content=content, bbox=CodexBBox(x0=0, y0=0, x1=0, y1=0))
+
+def test_codex_manifest_block_map():
+    """Test the block_map property for O(1) block lookups."""
+    manifest, (block1, block2) = _manifest_with_blocks(2)
+
     assert len(manifest.block_map) == 2
-    assert manifest.block_map[block1.id] == block1
-    assert manifest.block_map[block2.id] == block2
-    assert isinstance(manifest.block_map, dict)
+    assert manifest.block_map[block1.id] is block1
+    assert manifest.block_map[block2.id] is block2
+    assert block1.id in manifest.block_map
+    assert set(manifest.block_map) == {block1.id, block2.id}
+    assert manifest.block_map == {block1.id: block1, block2.id: block2}
+    with pytest.raises(KeyError):
+        manifest.block_map[uuid4()]
+    assert manifest.block_map.get(uuid4()) is None
+
+def test_codex_manifest_block_map_not_serialized():
+    """block_map must not leak into any serialized output or the JSON schema."""
+    manifest, _ = _manifest_with_blocks(2)
+    manifest.block_map  # populate the cache first
+
+    assert "block_map" not in manifest.model_dump()
+    assert "block_map" not in manifest.model_dump(mode="json")
+    assert "block_map" not in json.loads(manifest.model_dump_json())
+    assert "block_map" not in json.loads(manifest.to_json())
+    assert "_block_index" not in manifest.to_json()
+
+    for mode in ("serialization", "validation"):
+        schema = CodexManifest.model_json_schema(mode=mode)
+        assert "block_map" not in schema["properties"]
+        assert "block_map" not in json.dumps(schema)
+
+def test_codex_manifest_round_trip_without_block_map():
+    """Serialized manifests reload and still support lookups."""
+    manifest, blocks = _manifest_with_blocks(3)
+    reloaded = CodexManifest.model_validate_json(manifest.to_json())
+    assert reloaded.block_map[blocks[1].id].content == "B1"
+
+def test_codex_manifest_block_map_is_cached():
+    """Repeated lookups reuse the index instead of rebuilding it."""
+    manifest, blocks = _manifest_with_blocks(3)
+    manifest.block_map[blocks[0].id]
+    index = manifest._block_index
+    for block in blocks:
+        assert manifest.block_map[block.id] is block
+    assert manifest._block_index is index
+
+def test_codex_manifest_block_map_after_append_and_insert():
+    manifest, blocks = _manifest_with_blocks(2)
+    assert manifest.block_map[blocks[0].id] is blocks[0]
+
+    appended = _new_block("appended")
+    manifest.blocks.append(appended)
+    assert manifest.block_map[appended.id] is appended
+
+    inserted = _new_block("inserted")
+    manifest.blocks.insert(0, inserted)  # shifts every index
+    assert manifest.block_map[inserted.id] is inserted
+    assert manifest.block_map[blocks[0].id] is blocks[0]
+    assert manifest.block_map[appended.id] is appended
+    assert len(manifest.block_map) == 4
+
+def test_codex_manifest_block_map_after_replace_and_remove():
+    manifest, blocks = _manifest_with_blocks(3)
+    assert manifest.block_map[blocks[1].id] is blocks[1]
+
+    # Replace in place with a different block: old id gone, new id found.
+    replacement = _new_block("replacement")
+    manifest.blocks[1] = replacement
+    assert blocks[1].id not in manifest.block_map
+    assert manifest.block_map[replacement.id] is replacement
+
+    # Replace in place with an edited copy that keeps the same id.
+    edited = blocks[0].model_copy(update={"content": "edited"})
+    manifest.blocks[0] = edited
+    assert manifest.block_map[blocks[0].id] is edited
+
+    # Remove.
+    manifest.blocks.remove(blocks[2])
+    assert blocks[2].id not in manifest.block_map
+    assert len(manifest.block_map) == 2
+
+def test_codex_manifest_block_map_after_list_reassignment():
+    manifest, blocks = _manifest_with_blocks(2)
+    assert manifest.block_map[blocks[0].id] is blocks[0]
+
+    fresh = [_new_block("fresh")]
+    manifest.blocks = fresh
+    assert blocks[0].id not in manifest.block_map
+    assert manifest.block_map[fresh[0].id] is fresh[0]
+    assert len(manifest.block_map) == 1
+
+def test_codex_manifest_block_map_model_copy_is_independent():
+    manifest, blocks = _manifest_with_blocks(2)
+    manifest.block_map[blocks[0].id]
+    copy = manifest.model_copy(deep=True)
+    extra = _new_block("extra")
+    copy.blocks.append(extra)
+
+    assert copy.block_map[extra.id] is extra
+    assert extra.id not in manifest.block_map
+    assert manifest.block_map[blocks[0].id] is blocks[0]
+
+
+def test_codex_block_type_includes_reader_types():
+    """Block types the reader renders (h4-h6, image, widget) are valid engine types."""
+    values = {t.value for t in CodexBlockType}
+    assert {"h1", "h2", "h3", "h4", "h5", "h6", "p", "image", "widget"} <= values
+
+
+def test_codex_block_optional_fields_omitted_when_unset():
+    """Image/widget/heading fields stay out of serialized text blocks."""
+    block = CodexBlock(type=CodexBlockType.P, content="Text", bbox=CodexBBox(x0=0, y0=0, x1=1, y1=1))
+    data = json.loads(block.model_dump_json())
+    for field in ("level", "src", "alt", "aspect_ratio", "properties"):
+        assert field not in data
+
+
+def test_codex_block_image_and_widget_fields_round_trip():
+    """Image and widget blocks keep their extra fields through JSON."""
+    bbox = CodexBBox(x0=0, y0=0, x1=1, y1=1)
+    image = CodexBlock(type="image", content="", bbox=bbox, src="/img/a.png", alt="A", aspect_ratio=1.5)
+    widget = CodexBlock(
+        type="widget", content="Video", bbox=bbox, properties={"widget_type": "youtube", "video_id": "abc"}
+    )
+    heading = CodexBlock(type="h4", content="Sub", bbox=bbox, level=4)
+
+    for block in (image, widget, heading):
+        restored = CodexBlock.model_validate_json(block.model_dump_json())
+        assert restored == block
+
+    assert json.loads(image.model_dump_json())["src"] == "/img/a.png"
+    assert json.loads(widget.model_dump_json())["properties"]["video_id"] == "abc"
+
+
+def test_codex_block_new_field_validation():
+    """Invalid heading levels and non-positive aspect ratios are rejected."""
+    bbox = CodexBBox(x0=0, y0=0, x1=1, y1=1)
+    with pytest.raises(ValidationError):
+        CodexBlock(type="h1", content="x", bbox=bbox, level=7)
+    with pytest.raises(ValidationError):
+        CodexBlock(type="image", content="", bbox=bbox, aspect_ratio=0)

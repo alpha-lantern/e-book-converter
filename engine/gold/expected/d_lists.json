@@ -1,0 +1,55 @@
+{
+  "format_version": 1,
+  "id": "d_lists",
+  "pdf": "pdfs/d_lists.pdf",
+  "source": "synthetic (engine/gold/generate.py)",
+  "description": "A bulleted list and a numbered list, including list items that wrap onto a second line.",
+  "notes": "Each list item is one 'li' block. Markers (bullet glyph, '1.') are drawn in the PDF but are not part of the expected text; normalization strips leading markers on both sides.",
+  "pages": 1,
+  "blocks": [
+    {
+      "type": "h1",
+      "text": "Weekend Checklist"
+    },
+    {
+      "type": "p",
+      "text": "The landlord promised to repair the dripping tap before the end of the month. Doctor appointments, dentist visits and vaccination dates all lived in different apps."
+    },
+    {
+      "type": "li",
+      "text": "Water the balcony herbs"
+    },
+    {
+      "type": "li",
+      "text": "Take the recycling down to the street"
+    },
+    {
+      "type": "li",
+      "text": "Check the smoke alarm battery and replace it if it chirps"
+    },
+    {
+      "type": "li",
+      "text": "Return the library books"
+    },
+    {
+      "type": "p",
+      "text": "The washing machine announced the end of each cycle with an unreasonably cheerful tune. The dog insisted on a walk at precisely the moment dinner reached the table."
+    },
+    {
+      "type": "li",
+      "text": "Empty the pantry shelf by shelf."
+    },
+    {
+      "type": "li",
+      "text": "Move older tins to the front so they are used first, and note anything that has expired."
+    },
+    {
+      "type": "li",
+      "text": "Write the missing staples on the shared shopping list."
+    },
+    {
+      "type": "p",
+      "text": "Packing lunches the night before turned frantic mornings into calm ones. An evening without screens became a small weekly tradition worth protecting. The broken shelf in the study held exactly the books nobody wanted to read."
+    }
+  ]
+}

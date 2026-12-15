@@ -4,27 +4,26 @@ from codex_engine.models import CodexBlockType
 
 def test_classify_block_h1():
     base_size = 12.0
-    # Size > 2.0 * 12.0 = 24.0
+    # The largest font in the document is H1.
     line = [{"text": "Title", "size": 25.0, "bbox": [0, 0, 100, 30]}]
-    block = classify_block(line, base_size)
+    block = classify_block(line, base_size, global_max_size=25.0)
     assert block.type == CodexBlockType.H1
     assert block.content == "Title"
     assert block.style.font_size == 25.0
 
 def test_classify_block_h2():
     base_size = 12.0
-    # Size > 1.5 * 12.0 = 18.0
+    # Range 12..24 (diff 12): H2 needs >= 12 + 0.5 * 12 = 18.0, below H1 (23.9).
     line = [{"text": "Subtitle", "size": 19.0, "bbox": [0, 0, 100, 20]}]
-    block = classify_block(line, base_size)
+    block = classify_block(line, base_size, global_max_size=24.0)
     assert block.type == CodexBlockType.H2
     assert block.content == "Subtitle"
     assert block.style.font_size == 19.0
 
 def test_classify_block_p():
     base_size = 12.0
-    # Size <= 1.5 * 12.0 = 18.0
     line = [{"text": "Paragraph", "size": 12.0, "bbox": [0, 0, 100, 15]}]
-    block = classify_block(line, base_size)
+    block = classify_block(line, base_size, global_max_size=24.0)
     assert block.type == CodexBlockType.P
     assert block.content == "Paragraph"
     assert block.style.font_size == 12.0
@@ -35,8 +34,9 @@ def test_classify_block_multi_span():
         {"text": "Part 1 ", "size": 12.0, "bbox": [0, 10, 50, 25]},
         {"text": "Part 2", "size": 14.0, "bbox": [60, 10, 110, 25]}
     ]
-    block = classify_block(line, base_size)
-    # max_size = 14.0, which is <= 18.0 (1.5 * 12.0)
+    # The largest span (14.0) represents the line. Range 12..24: H3 needs
+    # >= 12 + 0.2 * 12 = 14.4, so 14.0 is still a paragraph.
+    block = classify_block(line, base_size, global_max_size=24.0)
     assert block.type == CodexBlockType.P
     assert block.content == "Part 1 Part 2"
     assert block.bbox.x0 == 0
@@ -44,6 +44,11 @@ def test_classify_block_multi_span():
     assert block.bbox.x1 == 110
     assert block.bbox.y1 == 25
     assert block.style.font_size == 14.0
+
+    # The same line is promoted when the document's range is narrower (12..16):
+    # 14.0 >= 12 + 0.5 * 4 = 14.0 -> H2.
+    block = classify_block(line, base_size, global_max_size=16.0)
+    assert block.type == CodexBlockType.H2
 
 def test_classify_block_spacing_preservation():
     base_size = 12.0
@@ -74,20 +79,45 @@ def test_classify_block_invalid_base_size():
     with pytest.raises(ValueError, match="base_size must be positive, got 0.0"):
         classify_block([{"text": "T", "size": 12.0, "bbox": [0,0,0,0]}], 0.04)
 
+def _type_for(size, base_size, global_max_size=None):
+    line = [{"text": "T", "size": size, "bbox": [0, 0, 0, 0]}]
+    return classify_block(line, base_size, global_max_size=global_max_size).type
+
 def test_classify_block_thresholds():
     base_size = 10.0
-    # H1 threshold: 20.0
-    # H2 threshold: 15.0
+    global_max = 20.0
+    # diff = 10 -> H1 >= 19.9, H2 >= 15.0, H3 >= 12.0 (all inclusive)
+    assert _type_for(20.0, base_size, global_max) == CodexBlockType.H1
+    assert _type_for(19.9, base_size, global_max) == CodexBlockType.H1
+    assert _type_for(19.8, base_size, global_max) == CodexBlockType.H2
+    assert _type_for(15.0, base_size, global_max) == CodexBlockType.H2
+    assert _type_for(14.9, base_size, global_max) == CodexBlockType.H3
+    assert _type_for(12.0, base_size, global_max) == CodexBlockType.H3
+    assert _type_for(11.9, base_size, global_max) == CodexBlockType.P
+    assert _type_for(10.0, base_size, global_max) == CodexBlockType.P
 
-    # Exactly 20.0 -> H2 (since logic is > 2.0 * base)
-    assert classify_block([{"text": "T", "size": 20.0, "bbox": [0,0,0,0]}], base_size).type == CodexBlockType.H2
+def test_classify_block_thresholds_are_relative_to_document_range():
+    # A 14pt line is a top-level heading in a document whose largest font is 14pt,
+    # but only a paragraph in one whose largest font is 30pt.
+    assert _type_for(14.0, 12.0, 14.0) == CodexBlockType.H1
+    assert _type_for(14.0, 12.0, 30.0) == CodexBlockType.P
 
-    # Exactly 15.0 -> P (since logic is > 1.5 * base)
-    assert classify_block([{"text": "T", "size": 15.0, "bbox": [0,0,0,0]}], base_size).type == CodexBlockType.P
+def test_classify_block_no_larger_font_means_all_paragraphs():
+    # If the document's max is within 0.1pt of the base, there are no size-based headings.
+    assert _type_for(12.0, 12.0, 12.0) == CodexBlockType.P
+    assert _type_for(12.1, 12.0, 12.1) == CodexBlockType.P
 
-    # Just above
-    assert classify_block([{"text": "T", "size": 20.1, "bbox": [0,0,0,0]}], base_size).type == CodexBlockType.H1
-    assert classify_block([{"text": "T", "size": 15.1, "bbox": [0,0,0,0]}], base_size).type == CodexBlockType.H2
+def test_classify_block_fallback_without_global_max():
+    # Without global_max_size the max is assumed to be 1.5x base (15.0 for base 10):
+    # diff = 5 -> H1 >= 14.9, H2 >= 12.5, H3 >= 11.0.
+    base_size = 10.0
+    assert _type_for(30.0, base_size) == CodexBlockType.H1
+    assert _type_for(14.9, base_size) == CodexBlockType.H1
+    assert _type_for(14.8, base_size) == CodexBlockType.H2
+    assert _type_for(12.5, base_size) == CodexBlockType.H2
+    assert _type_for(12.4, base_size) == CodexBlockType.H3
+    assert _type_for(11.0, base_size) == CodexBlockType.H3
+    assert _type_for(10.9, base_size) == CodexBlockType.P
 
 def test_classify_block_empty():
     with pytest.raises(ValueError, match="Cannot classify an empty line"):

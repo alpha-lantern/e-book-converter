@@ -1,5 +1,5 @@
 from collections import Counter
-from typing import Iterable, Any
+from typing import Iterable, Any, Optional
 from .models import CodexBlock, CodexBlockType, CodexBBox, CodexStyle
 
 def _format_span_text(span: dict[str, Any]) -> str:
@@ -38,16 +38,36 @@ def _format_span_text(span: dict[str, Any]) -> str:
     return (" " * l_space) + wrapped + (" " * r_space)
 
 
-def classify_block(line: list[dict[str, Any]], base_size: float, page_number: int = 1, global_max_size: float = None) -> CodexBlock:
+# Assumed ratio of largest-font to base-font when the caller does not supply
+# the document's real maximum. With the dynamic thresholds below this yields
+# roughly: H1 >= 1.5x base, H2 >= 1.25x, H3 >= 1.1x.
+FALLBACK_MAX_SIZE_RATIO = 1.5
+
+
+def classify_block(
+    line: list[dict[str, Any]],
+    base_size: float,
+    page_number: int = 1,
+    global_max_size: Optional[float] = None,
+) -> CodexBlock:
     """
-    Classifies a line of spans into a CodexBlock (H1, H2, or P) based on font size.
+    Classifies a line of spans into a CodexBlock (H1, H2, H3, or P) based on font size.
+
+    Thresholds are relative to the document's font range (base_size .. global_max_size):
+      - H1: within 0.1pt of global_max_size
+      - H2: at least 50% of the way from base to max
+      - H3: at least 20% of the way from base to max
+      - P:  anything smaller, or every line if the document has no larger font.
 
     Args:
         line: A list of span dictionaries. Expected schema:
               {"text": str, "size": float, "bbox": [x0, y0, x1, y1]}
         base_size: The document's base font size (rounded to 1 decimal place).
         page_number: The physical page number in the PDF.
-        global_max_size: The absolute largest font size in the document.
+        global_max_size: The absolute largest font size in the document. Callers
+            should pass it; if omitted, a static approximation of
+            base_size * FALLBACK_MAX_SIZE_RATIO is used, which flattens the
+            hierarchy (e.g. a 24pt title and an 18pt chapter both become H1).
 
     Returns:
         A CodexBlock object with assigned semantic type and page reference.
@@ -65,7 +85,7 @@ def classify_block(line: list[dict[str, Any]], base_size: float, page_number: in
     max_size = round(max(float(span["size"]) for span in line), 1)
     
     if global_max_size is None:
-        global_max_size = base_size * 1.5
+        global_max_size = base_size * FALLBACK_MAX_SIZE_RATIO
 
     # Concatenate text from all spans, preserving formatting through markdown.
     content = "".join(_format_span_text(span) for span in line)

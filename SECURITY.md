@@ -48,3 +48,48 @@ Assumptions and controls:
   is unset). CORS is not an authentication mechanism; the JWT check is.
 - Workflow permissions are read-only, runs are time-limited, and runs for the same
   book are serialized.
+- **Parser dispatch is rate limited** in the database. The edge function calls
+  `public.request_parse(book_id)` with the caller's JWT before dispatching. It
+  re-checks ownership, enforces a per-book cooldown (2 minutes) and a per-user cap
+  (20 requests per rolling 24 hours), records the request in `parse_requests` and
+  sets the book back to `processing`. Rate-limited calls get HTTP 429. The limits
+  are constants at the top of the function in
+  `supabase/migrations/20261215000000_security_hardening.sql`; change them with a
+  new migration. Actions in the workflows are pinned to commit SHAs.
+
+## Threat model: database and storage
+
+Clients (admin app, reader) talk to Postgres directly through PostgREST with the
+anon key plus, for signed-in users, their JWT. Row Level Security and column
+privileges are therefore the access control; the client code is not.
+
+- **`books`**: owners can read, insert and delete their own books. A new book must
+  have `status = 'processing'`, no `error_log`, not be published, a slug of the form
+  `[a-z0-9]+(-[a-z0-9]+)*`, and an `original_pdf_url` that points into the caller's
+  own `raw_pdfs/<user_id>/` folder (enforced by the `books_guard_insert` trigger).
+  Owners can update only editorial columns: `title`, `description`, `author`,
+  `seo_title`, `seo_description`, `seo_tags`, `is_published` (column privileges,
+  plus the `books_guard_update` trigger as a second layer). `status` and
+  `error_log` are written by the parser (service role) or by `request_parse()`;
+  `slug`, `owner_id`, `original_pdf_url` and timestamps are immutable for users.
+- **`codex_manifests`** are read-only for clients: owners read their own, anyone
+  reads manifests of published books. Only the parser (service role, after
+  validating against the `CodexManifest` schema) and the `sync_books_to_manifest`
+  trigger write them. **The future React editor must save manifests through a
+  validated server-side path (an RPC or edge function that re-validates the
+  manifest), never by direct table writes**: published manifests are public, so an
+  unvalidated write would publish arbitrary content.
+- **`widgets`**: owners can write widgets for their own books only (checked on the
+  parent book for both old and new rows); size limits apply. The reader must keep
+  treating widget `config` as untrusted (render through typed components only).
+- **`profiles`**: owners read their own profile and may update only `full_name`,
+  `organization_name` and `avatar_url`. `plan_level` (feature access) and `id` are
+  writable by trusted roles only; profiles are created by the sign-up trigger, and
+  clients cannot insert or delete them.
+- **`parse_requests`**: no client access.
+- **Storage**: `raw_pdfs` is private, PDF only, 50 MB per file (the Supabase free
+  tier's global upload cap); owners can upload, read and delete objects in their
+  own `<user_id>/` folder and cannot overwrite them. `book_assets` is public for
+  reads by URL, accepts PNG/JPEG/WebP/GIF/AVIF and WOFF/WOFF2 up to 10 MB (no SVG,
+  which can carry script), and only the owner of a `<user_id>/` folder can write or
+  list it.
