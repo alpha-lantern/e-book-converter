@@ -1,26 +1,60 @@
 name: Parser Workflow
 
+# Triggered by the `trigger-parser` Supabase edge function via repository_dispatch.
+#
+# SECURITY: everything under github.event.client_payload is UNTRUSTED input.
+#   - Never interpolate ${{ github.event.client_payload.* }} inside `run:`;
+#     pass it through `env:` and reference it as a quoted shell variable.
+#   - The payload is validated (strict UUID / storage-path patterns) before use,
+#     and the scripts re-validate it and re-check book ownership in the DB.
+#   - Secrets are scoped to the steps that need them; the step that parses the
+#     untrusted PDF gets none.
+#   - This repository is public, so workflow logs are public: do not echo
+#     payload values, file names or upstream response bodies.
+
 on:
   repository_dispatch:
     types: [parse-pdf]
 
+permissions:
+  contents: read
+
+concurrency:
+  group: parse-pdf-${{ github.event.client_payload.book_id }}
+  cancel-in-progress: false
+
 jobs:
   parse:
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    
-    env:
-      NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
-      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+    timeout-minutes: 20
 
     steps:
+      - name: Validate dispatch payload
+        env:
+          BOOK_ID: ${{ github.event.client_payload.book_id }}
+          STORAGE_PATH: ${{ github.event.client_payload.storage_path }}
+        run: |
+          set -euo pipefail
+          uuid='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+          uuid_re="^${uuid}$"
+          path_re="^${uuid}/[a-z0-9]+(-[a-z0-9]+)*_${uuid}\.[pP][dD][fF]$"
+          if [[ ! "$BOOK_ID" =~ $uuid_re ]]; then
+            echo "::error::Invalid book_id in dispatch payload."
+            exit 1
+          fi
+          if [[ "${#STORAGE_PATH}" -gt 512 || "$STORAGE_PATH" == *..* || ! "$STORAGE_PATH" =~ $path_re ]]; then
+            echo "::error::Invalid storage_path in dispatch payload."
+            exit 1
+          fi
+          echo "Payload validated."
+
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.12'
           cache: 'pip'
@@ -30,32 +64,40 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r engine/requirements.txt
-          pip install httpx rich  # Ensure CLI tools are present
-
-      - name: Install Supabase CLI
-        run: |
-          npm install -g supabase
 
       - name: Download PDF from Supabase Storage
-        run: |
-          # Payload expected: { "book_id": "...", "storage_path": "..." }
-          BOOK_ID="${{ github.event.client_payload.book_id }}"
-          STORAGE_PATH="${{ github.event.client_payload.storage_path }}"
-          
-          echo "Downloading PDF for Book ID: $BOOK_ID from path: $STORAGE_PATH"
-          
-          # Initialize Supabase CLI
-          supabase login --token "$SUPABASE_ACCESS_TOKEN"
-          
-          # Download the file to a temporary location
-          supabase storage download "raw_pdfs/$STORAGE_PATH" input.pdf
+        id: download
+        env:
+          BOOK_ID: ${{ github.event.client_payload.book_id }}
+          STORAGE_PATH: ${{ github.event.client_payload.storage_path }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: python3 scripts/download_pdf.py "$BOOK_ID" "$STORAGE_PATH" "$RUNNER_TEMP/input.pdf"
 
       - name: Run Parser
-        run: |
-          export PYTHONPATH=$PYTHONPATH:$(pwd)/engine
-          python3 -m codex_engine.main input.pdf --output manifest.json --pretty
+        # No secrets in this step: it processes an untrusted, user-supplied PDF.
+        env:
+          PYTHONPATH: ${{ github.workspace }}/engine
+        run: python3 -m codex_engine.main "$RUNNER_TEMP/input.pdf" --output "$RUNNER_TEMP/manifest.json"
 
       - name: Sync Manifest to Database
-        run: |
-          BOOK_ID="${{ github.event.client_payload.book_id }}"
-          python3 scripts/sync_manifest.py "$BOOK_ID" manifest.json
+        env:
+          BOOK_ID: ${{ github.event.client_payload.book_id }}
+          PYTHONPATH: ${{ github.workspace }}/engine
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: python3 scripts/sync_manifest.py "$BOOK_ID" "$RUNNER_TEMP/manifest.json"
+
+      - name: Mark book as failed
+        # Only for books whose ownership was verified by the download step.
+        if: failure() && steps.download.outcome == 'success'
+        env:
+          BOOK_ID: ${{ github.event.client_payload.book_id }}
+          PYTHONPATH: ${{ github.workspace }}/engine
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: python3 scripts/sync_manifest.py --mark-failed "$BOOK_ID"
+
+      - name: Remove working files
+        if: always()
+        run: rm -f "$RUNNER_TEMP/input.pdf" "$RUNNER_TEMP/manifest.json"
