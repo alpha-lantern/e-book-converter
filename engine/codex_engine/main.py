@@ -1,4 +1,5 @@
 import json
+import os
 import re
 from contextlib import nullcontext
 from pathlib import Path
@@ -14,15 +15,40 @@ app = typer.Typer(help="Project Codex: PDF to JSON Semantic Parser")
 console = Console()
 
 
-def convert(pdf_path: Path, console: Optional[Console] = None) -> CodexManifest:
+PIPELINES = ("v1", "v2")
+
+
+def default_pipeline() -> str:
+    """Pipeline used when none is requested: $CODEX_PIPELINE, else "v1".
+
+    v1 is the legacy line-per-block parser; v2 is the staged pipeline in
+    codex_engine/pipeline/ (see pipeline/ir.py). The default switches to v2
+    once it beats v1 on the gold set.
+    """
+    value = os.environ.get("CODEX_PIPELINE", "v1")
+    if value not in PIPELINES:
+        raise ValueError(f"CODEX_PIPELINE must be one of {PIPELINES}, got {value!r}")
+    return value
+
+
+def convert(pdf_path: Path, console: Optional[Console] = None, pipeline: Optional[str] = None) -> CodexManifest:
     """
     Runs the full PDF -> CodexManifest pipeline and returns the manifest.
+
+    ``pipeline`` selects "v1" (legacy) or "v2" (staged); default: default_pipeline().
+    v2 may also produce asset files (images); use convert_with_assets() to get them.
 
     Pure with respect to the filesystem (reads ``pdf_path`` only, writes nothing).
     When ``console`` is given, progress messages are printed exactly as the
     ``parse`` CLI command always has; when omitted, the conversion is silent.
     """
     pdf_path = Path(pdf_path)
+    pipeline = pipeline or default_pipeline()
+    if pipeline == "v2":
+        from .pipeline import run as run_v2
+        return run_v2(pdf_path).manifest
+    if pipeline != "v1":
+        raise ValueError(f"unknown pipeline {pipeline!r}; expected one of {PIPELINES}")
 
     def _print(*args, **kwargs):
         if console is not None:
@@ -95,6 +121,7 @@ def parse(
     pdf_path: Path = typer.Argument(..., help="Path to the source PDF file", exists=True, dir_okay=False, readable=True),
     output: Optional[Path] = typer.Option(None, "--output", "-o", help="Path to save the generated JSON manifest"),
     pretty: bool = typer.Option(False, "--pretty", help="Pretty-print the JSON output"),
+    pipeline: Optional[str] = typer.Option(None, "--pipeline", help="Parser pipeline: v1 (legacy) or v2 (staged). Default: $CODEX_PIPELINE or v1."),
 ):
     """
     Parses a PDF file and generates a semantic Codex JSON manifest.
@@ -105,7 +132,7 @@ def parse(
 
     console.print(f"[blue]Processing:[/blue] {pdf_path.name}")
 
-    manifest = convert(pdf_path, console=console)
+    manifest = convert(pdf_path, console=console, pipeline=pipeline)
 
     # 4. Export
     json_data = manifest.model_dump(mode='json')

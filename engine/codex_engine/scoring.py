@@ -491,12 +491,21 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--gold-dir", type=Path, default=GOLD_DIR, help="gold set directory")
     ap.add_argument("--no-private", action="store_true",
                     help="skip documents auto-discovered in <gold-dir>/private/")
+    ap.add_argument("--pipeline", choices=["v1", "v2"], default=None,
+                    help="parser pipeline to score (default: $CODEX_PIPELINE or v1)")
     args = ap.parse_args(argv)
-    report = run(args.gold_dir, args.doc, include_private=not args.no_private)
+    converter = None
+    if args.pipeline:
+        from functools import partial
+        from .main import convert
+        converter = partial(convert, pipeline=args.pipeline)
+    report = run(args.gold_dir, args.doc, converter=converter, include_private=not args.no_private)
+    report["pipeline"] = args.pipeline or __import__("codex_engine.main", fromlist=["default_pipeline"]).default_pipeline()
     if args.json:
         json.dump(report, sys.stdout, indent=2, ensure_ascii=False)
         sys.stdout.write("\n")
     else:
+        print(f"pipeline: {report['pipeline']}")
         print(render_table(report))
         print("\nLegend: text = word-multiset F1 (recall/precision); seg = block-boundary F1 "
               "(precision/recall); head = heading F1 with level (precision/recall); order = share "
