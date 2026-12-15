@@ -1,0 +1,448 @@
+{
+  "$defs": {
+    "CodexBBox": {
+      "description": "Represents a bounding box with coordinates (x0, y0, x1, y1).",
+      "properties": {
+        "x0": {
+          "title": "X0",
+          "type": "number"
+        },
+        "y0": {
+          "title": "Y0",
+          "type": "number"
+        },
+        "x1": {
+          "title": "X1",
+          "type": "number"
+        },
+        "y1": {
+          "title": "Y1",
+          "type": "number"
+        }
+      },
+      "required": [
+        "x0",
+        "y0",
+        "x1",
+        "y1"
+      ],
+      "title": "CodexBBox",
+      "type": "object"
+    },
+    "CodexBlock": {
+      "description": "A block of content in a codex.\n\nThe optional fields below are only meaningful for some block types and are\nomitted from serialized output when unset, so text-only manifests stay\ncompact and unchanged.",
+      "properties": {
+        "id": {
+          "format": "uuid",
+          "title": "Id",
+          "type": "string"
+        },
+        "type": {
+          "$ref": "#/$defs/CodexBlockType"
+        },
+        "content": {
+          "title": "Content",
+          "type": "string"
+        },
+        "page": {
+          "default": 1,
+          "title": "Page",
+          "type": "integer"
+        },
+        "style": {
+          "$ref": "#/$defs/CodexStyle"
+        },
+        "bbox": {
+          "$ref": "#/$defs/CodexBBox"
+        },
+        "level": {
+          "anyOf": [
+            {
+              "enum": [
+                1,
+                2,
+                3,
+                4,
+                5,
+                6
+              ],
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Level"
+        },
+        "src": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Src"
+        },
+        "alt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Alt"
+        },
+        "aspect_ratio": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Aspect Ratio"
+        },
+        "properties": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Properties"
+        }
+      },
+      "required": [
+        "type",
+        "content",
+        "bbox"
+      ],
+      "title": "CodexBlock",
+      "type": "object"
+    },
+    "CodexBlockType": {
+      "description": "Enum for the different types of blocks in a codex.",
+      "enum": [
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "p",
+        "image",
+        "widget"
+      ],
+      "title": "CodexBlockType",
+      "type": "string"
+    },
+    "CodexChapter": {
+      "description": "Represents a chapter in the table of contents.",
+      "properties": {
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "page": {
+          "title": "Page",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "title",
+        "page"
+      ],
+      "title": "CodexChapter",
+      "type": "object"
+    },
+    "CodexMeta": {
+      "description": "Metadata for a codex document.",
+      "properties": {
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "author": {
+          "title": "Author",
+          "type": "string"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Description"
+        },
+        "base_size": {
+          "title": "Base Size",
+          "type": "number"
+        },
+        "chapters": {
+          "items": {
+            "$ref": "#/$defs/CodexChapter"
+          },
+          "title": "Chapters",
+          "type": "array"
+        },
+        "seo": {
+          "$ref": "#/$defs/CodexSEO"
+        }
+      },
+      "required": [
+        "title",
+        "author",
+        "base_size"
+      ],
+      "title": "CodexMeta",
+      "type": "object"
+    },
+    "CodexSEO": {
+      "description": "Crawler-specific metadata for SEO optimization.",
+      "properties": {
+        "title": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Title"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Description"
+        },
+        "keywords": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Keywords",
+          "type": "array"
+        },
+        "canonical_url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Canonical Url"
+        },
+        "og_image": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Og Image"
+        }
+      },
+      "title": "CodexSEO",
+      "type": "object"
+    },
+    "CodexStyle": {
+      "description": "Specialized model for CSS-like block styles to reduce memory overhead.",
+      "properties": {
+        "font_size": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Font Size"
+        },
+        "font_weight": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Font Weight"
+        },
+        "line_height": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Line Height"
+        },
+        "color": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Color"
+        },
+        "text_align": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Text Align"
+        },
+        "margin_top": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Margin Top"
+        },
+        "margin_bottom": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Margin Bottom"
+        },
+        "font_family": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Font Family"
+        },
+        "text_decoration": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Text Decoration"
+        },
+        "font_style": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Font Style"
+        }
+      },
+      "title": "CodexStyle",
+      "type": "object"
+    }
+  },
+  "description": "The root container for a codex document.",
+  "properties": {
+    "version": {
+      "title": "Version",
+      "type": "string"
+    },
+    "meta": {
+      "$ref": "#/$defs/CodexMeta"
+    },
+    "blocks": {
+      "items": {
+        "$ref": "#/$defs/CodexBlock"
+      },
+      "title": "Blocks",
+      "type": "array"
+    },
+    "assets": {
+      "additionalProperties": true,
+      "title": "Assets",
+      "type": "object"
+    },
+    "block_map": {
+      "additionalProperties": {
+        "$ref": "#/$defs/CodexBlock"
+      },
+      "description": "Returns a cached mapping of block IDs for O(1) lookups during synthesis.",
+      "propertyNames": {
+        "format": "uuid"
+      },
+      "readOnly": true,
+      "title": "Block Map",
+      "type": "object"
+    }
+  },
+  "required": [
+    "meta",
+    "block_map"
+  ],
+  "title": "CodexManifest",
+  "type": "object"
+}

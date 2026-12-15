@@ -22,16 +22,16 @@ const baseStyles: Record<string, string> = {
 
 const inlineStyles: Record<string, string> = {};
 if (style) {
-  if (style.font_size !== undefined) inlineStyles['font-size'] = `${style.font_size}px`;
-  if (style.font_weight !== undefined) inlineStyles['font-weight'] = style.font_weight;
-  if (style.line_height !== undefined) inlineStyles['line-height'] = String(style.line_height);
-  if (style.color !== undefined) inlineStyles['color'] = style.color;
-  if (style.text_align !== undefined) inlineStyles['text-align'] = style.text_align;
-  if (style.margin_top !== undefined) inlineStyles['margin-top'] = `${style.margin_top}px`;
-  if (style.margin_bottom !== undefined) inlineStyles['margin-bottom'] = `${style.margin_bottom}px`;
-  if (style.font_family !== undefined) inlineStyles['font-family'] = style.font_family;
-  if (style.text_decoration !== undefined) inlineStyles['text-decoration'] = style.text_decoration;
-  if (style.font_style !== undefined) inlineStyles['font-style'] = style.font_style;
+  if (style.font_size != null) inlineStyles['font-size'] = `${style.font_size}px`;
+  if (style.font_weight != null) inlineStyles['font-weight'] = style.font_weight;
+  if (style.line_height != null) inlineStyles['line-height'] = String(style.line_height);
+  if (style.color != null) inlineStyles['color'] = style.color;
+  if (style.text_align != null) inlineStyles['text-align'] = style.text_align;
+  if (style.margin_top != null) inlineStyles['margin-top'] = `${style.margin_top}px`;
+  if (style.margin_bottom != null) inlineStyles['margin-bottom'] = `${style.margin_bottom}px`;
+  if (style.font_family != null) inlineStyles['font-family'] = style.font_family;
+  if (style.text_decoration != null) inlineStyles['text-decoration'] = style.text_decoration;
+  if (style.font_style != null) inlineStyles['font-style'] = style.font_style;
 }
 ---
 
