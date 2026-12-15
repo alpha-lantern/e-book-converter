@@ -18,8 +18,8 @@ Never include real credentials, access tokens or other people's data in a report
 admin app --(user JWT)--> trigger-parser edge function --(GitHub token)-->
 repository_dispatch "parse-pdf" --> .github/workflows/parse.yml
   -> scripts/download_pdf.py   (service-role key)
-  -> codex_engine.main         (no secrets; parses the untrusted PDF)
-  -> scripts/sync_manifest.py  (service-role key)
+  -> codex_engine.main         (no secrets; parses the untrusted PDF, writes manifest + assets/)
+  -> scripts/sync_manifest.py  (service-role key; uploads assets, stores the manifest)
 ```
 
 Assets: the Supabase service-role key (bypasses Row Level Security), users' private
@@ -40,6 +40,26 @@ Assumptions and controls:
   touching storage. Both scripts fail closed.
 - **PDF contents are untrusted.** The parsing step runs without secrets. The
   manifest is validated against the `CodexManifest` schema before it is stored.
+- **Parser output is untrusted, including image assets.** The v2 parser writes
+  images to `assets/<id>.webp` next to the manifest. `sync_manifest.py` uploads only
+  the files referenced by image blocks, and only if every `src` is exactly
+  `assets/<name>.webp` with `<name>` matching `[A-Za-z0-9][A-Za-z0-9_-]{0,63}` (no `/`,
+  `\`, `.` or `..`). Each file must be a regular file (symlinks are refused), start with
+  the WebP signature, and stay within 10 MiB per file (the bucket limit), 200 MiB and
+  1000 files per book. Files are uploaded with the service role as `image/webp` to
+  `book_assets/<owner_id>/<book_id>/assets/<name>`, where `owner_id` is read from the
+  `books` row (never from the dispatch payload or the manifest). Image `src` values are
+  then rewritten to absolute public URLs before the manifest is stored; uploads happen
+  first, so a stored manifest never points at a missing file. Any violation fails the
+  whole sync with a generic message. The reader independently accepts only `https:`
+  (or loopback `http:`), root-relative and manifest-relative image URLs.
+- **Images in `book_assets` are public by URL, even for unpublished books.** The path
+  contains two UUIDs, so it is unguessable but not secret: anyone who obtains the URL
+  (e.g. from a shared preview or browser history) can fetch the image. Do not treat
+  unpublished book images as confidential. Files of earlier parses of the same book that
+  are no longer referenced are not deleted yet.
+- **Scanned PDFs** (manifest warning `no_text_layer` and no text blocks) are not stored:
+  the book is marked failed with a user-facing explanation.
 - **Workflow logs are public** (public repository). Scripts print only generic
   messages and never echo payload values, file names, keys or upstream response
   bodies.
