@@ -151,3 +151,59 @@ def test_no_warnings_key_when_clean():
 def test_list_item_without_list_info_becomes_paragraph():
     blocks = [StructBlock(BlockKind.LIST_ITEM, "orphan", 0, B)]
     assert to_manifest(blocks, doc(), "b").manifest.blocks[0].type.value == "p"
+
+
+# ------------------------------------------------------------------ CLI: assets next to the manifest
+
+from pathlib import Path  # noqa: E402
+
+from typer.testing import CliRunner  # noqa: E402
+
+from codex_engine import main as cli  # noqa: E402
+
+GOLD_PDF = Path(__file__).resolve().parents[1] / "gold" / "pdfs" / "a_simple_prose.pdf"
+
+
+def _fake_run(pdf_path):
+    return to_manifest([para("x"), image()], doc(), "fake")
+
+
+def test_write_assets_writes_next_to_manifest(tmp_path):
+    (tmp_path / "out").mkdir()
+    n = cli.write_assets(tmp_path / "out" / "m.json", {"assets/p1-img1.webp": WEBP})
+    assert n == 1
+    assert (tmp_path / "out" / "assets" / "p1-img1.webp").read_bytes() == WEBP
+
+
+@pytest.mark.parametrize("rel", ["assets/../x.webp", "../x.webp", "assets/a/b.webp", "/etc/x.webp",
+                                 "assets/x.png", "assets/.webp", "x.webp", "assets/a.b.webp"])
+def test_write_assets_rejects_unsafe_paths(tmp_path, rel):
+    with pytest.raises(ValueError):
+        cli.write_assets(tmp_path / "m.json", {rel: WEBP})
+    assert not (tmp_path / "assets").exists()
+
+
+def test_parse_cli_v2_writes_assets(tmp_path, monkeypatch):
+    import codex_engine.pipeline as pipeline_pkg
+
+    monkeypatch.setattr(pipeline_pkg, "run", _fake_run)
+    out = tmp_path / "manifest.json"
+    res = CliRunner().invoke(cli.app, [str(GOLD_PDF), "--output", str(out), "--pipeline", "v2"])
+    assert res.exit_code == 0, res.output
+    data = json.loads(out.read_text())
+    assert data["blocks"][1]["src"] == "assets/p1-img1.webp"
+    assert (tmp_path / "assets" / "p1-img1.webp").read_bytes() == WEBP
+
+
+def test_parse_cli_v1_writes_no_assets(tmp_path):
+    out = tmp_path / "manifest.json"
+    res = CliRunner().invoke(cli.app, [str(GOLD_PDF), "--output", str(out), "--pipeline", "v1"])
+    assert res.exit_code == 0, res.output
+    assert json.loads(out.read_text())["blocks"]
+    assert not (tmp_path / "assets").exists()
+
+
+def test_convert_with_assets_v1_matches_convert():
+    manifest, assets = cli.convert_with_assets(GOLD_PDF, pipeline="v1")
+    assert assets == {}
+    assert [b.content for b in manifest.blocks] == [b.content for b in cli.convert(GOLD_PDF, pipeline="v1").blocks]
