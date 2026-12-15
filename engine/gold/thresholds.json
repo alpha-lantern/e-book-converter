@@ -1,0 +1,29 @@
+{
+  "_comment": "Minimum MEAN (labelled) metrics for scripts/check_scores.py (the CI quality gate). Set about 0.02 below the v2 results at the end of Phase 1, never below acceptance_targets. Raise them when the parser improves; lower them only with a written reason in the commit message.",
+  "acceptance_targets": {
+    "text_f1": 0.99,
+    "segmentation_f1": 0.90,
+    "heading_f1": 0.90,
+    "list_f1": 0.80,
+    "image_f1": 0.90,
+    "order": 0.98
+  },
+  "sets": {
+    "gold": {
+      "text_f1": 0.99,
+      "segmentation_f1": 0.98,
+      "heading_f1": 0.98,
+      "list_f1": 0.98,
+      "image_f1": 0.98,
+      "order": 0.98
+    },
+    "holdout": {
+      "text_f1": 0.99,
+      "segmentation_f1": 0.93,
+      "heading_f1": 0.95,
+      "list_f1": 0.98,
+      "image_f1": 0.98,
+      "order": 0.98
+    }
+  }
+}
