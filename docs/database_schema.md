@@ -106,6 +106,12 @@ A lightweight logging table for tracking viewer engagement events.
   - `event_type`: e.g., 'view', 'pwa_install'.
   - `geo_country`: derived from request headers.
 
+### 6. `parse_requests`
+Log of parser dispatch requests, used for rate limiting.
+- **Primary Key:** `id` (UUID)
+- **Key Columns:** `user_id` (References `auth.users.id`, cascade), `book_id` (References `books.id`, `ON DELETE SET NULL` so deleting a book does not reset the user's count), `requested_at`.
+- **Security:** RLS enabled with no policies and no grants to `anon`/`authenticated`. Only `request_parse()` and the service role use it.
+
 ---
 
 ## Storage Schema
@@ -115,17 +121,18 @@ The system uses Supabase Storage for file management.
 ### 1. `raw_pdfs` (Private)
 Stores the original PDF files uploaded by authors.
 - **Privacy:** Private (No public URL access).
+- **Limits:** 50 MB per file (`52428800` bytes; the Supabase free tier's global upload cap), `application/pdf` only.
 - **Security:**
-  - **Write/Read:** Authenticated users only.
-  - **Constraint:** Files must be stored in a root folder matching the User ID (`{uid}/{filename}`).
+  - **Insert/Read/Delete:** Authenticated owners only, inside their own folder (`{uid}/{filename}`). No UPDATE policy, so uploaded files cannot be overwritten.
+  - The service role (parser download step) bypasses RLS.
 
 ### 2. `book_assets` (Public)
 Intended for optimized assets (images, fonts) for the web view. The parser does not extract images yet, so nothing writes to this bucket automatically today.
 - **Privacy:** Public (Files accessible via public URL).
+- **Limits:** 10 MB per file; `image/png`, `image/jpeg`, `image/webp`, `image/gif`, `image/avif`, `font/woff`, `font/woff2`. SVG is not allowed (it can carry script).
 - **Security:**
-  - **Write:** Authenticated users (Owners) only.
-  - **Constraint:** Files must be stored in a root folder matching the User ID (`{uid}/{filename}`).
-  - **Read:** Public access allowed for serving content.
+  - **Write/List:** Authenticated owners only, inside their own folder (`{uid}/{filename}`).
+  - **Read:** Anyone through the public URL. There is no public SELECT policy, so other users' files cannot be listed through the API.
 
 ---
 
@@ -136,13 +143,22 @@ RLS is enabled on **all** tables to ensure strict data isolation.
 | Table | Policy Name | Permission | Condition |
 | :--- | :--- | :--- | :--- |
 | **profiles** | Users manage own | ALL | `auth.uid() = id` |
-| **books** | Users manage own | ALL | `auth.uid() = owner_id` |
+| **books** | Owners can view / create / update / delete | SELECT, INSERT, UPDATE, DELETE (authenticated) | `auth.uid() = owner_id` |
 | **books** | Public view published | SELECT | `is_published = TRUE` |
-| **manifests** | Users manage own | ALL | Parent Book belongs to User |
-| **manifests** | Public view published | SELECT | Parent Book is published |
-| **widgets** | Users manage own | ALL | Parent Book belongs to User |
-| **widgets** | Public view published | SELECT | Parent Book is published |
+| **manifests** | Owners can view | SELECT (authenticated) | Parent book belongs to user |
+| **manifests** | Public view published | SELECT | Parent book is published |
+| **widgets** | Owners can view / create / update / delete | SELECT, INSERT, UPDATE, DELETE (authenticated) | Parent book belongs to user (old and new row) |
+| **widgets** | Public view published | SELECT | Parent book is published |
+| **parse_requests** | Default Deny | ALL | No client access (used by `request_parse`) |
 | **analytics_logs** | Default Deny | ALL | No access (Admin/System only) |
+
+Since `20261215000000_security_hardening.sql`, privileges and triggers add rules on top of RLS:
+
+- **books, INSERT** (`books_guard_insert` trigger): `owner_id = auth.uid()`, `status = 'processing'`, `error_log` null, `is_published` false, slug matches `[a-z0-9]+(-[a-z0-9]+)*`, and `original_pdf_url` must be `http(s)://<host>/storage/v1/object/public/raw_pdfs/<auth.uid()>/<name>_<uuid>.pdf` (what the admin app's `getPublicUrl()` produces). `created_at` and `updated_at` are set by the server.
+- **books, UPDATE**: `authenticated` has column-level UPDATE on `title`, `description`, `author`, `seo_title`, `seo_description`, `seo_tags`, `is_published` only. The `books_guard_update` trigger also rejects changes to `id`, `owner_id`, `slug`, `status`, `error_log`, `original_pdf_url` and `created_at` by any role other than `postgres`, `service_role` or `supabase_admin`. `slug` is immutable after creation because it is the public URL of a published book.
+- **codex_manifests**: clients have SELECT only. Writes come from the parser (service role) and the `sync_books_to_manifest` trigger. A future editor must save manifests through a validated server-side path (RPC or edge function), not direct table writes.
+- **widgets**: `widgets_size_limits` check (`block_id` <= 200 chars, `type` <= 64 chars, `config` <= 16 KB as text). Added `NOT VALID`, so only new or updated rows are checked.
+- **anon** has no INSERT/UPDATE/DELETE privileges on `books`, `codex_manifests` or `widgets`.
 
 ---
 
@@ -163,3 +179,17 @@ A "Hybrid-Sync" trigger that automatically pushes changes from the `books` table
 - **Logic:** Updates `manifest_data->'meta'` with current `title`, `description`, and `author`.
 - **SEO Logic:** Uses `COALESCE` to default `seo.title` to `title` and `seo.description` to `description` unless explicitly overridden.
 - **Triggered By:** UPDATE on `title`, `description`, `author`, `seo_title`, `seo_description`, or `seo_tags`.
+
+### `books_guard_insert` / `books_guard_update`
+`BEFORE INSERT` / `BEFORE UPDATE` triggers on `books` that enforce the insert rules and protected columns described under Security. They do nothing for trusted roles (`postgres`, `service_role`, `supabase_admin`), so the parser, migrations and `SECURITY DEFINER` functions are unaffected. The helper `is_trusted_writer()` makes that decision.
+
+### `request_parse(p_book_id uuid) returns boolean`
+`SECURITY DEFINER` function (empty `search_path`), executable by `authenticated` only. Called by the `trigger-parser` edge function before it dispatches the GitHub workflow. It:
+1. requires `auth.uid()` (error `PT401`);
+2. locks the user (advisory lock) and the book row, so concurrent calls are serialized;
+3. requires the caller to own the book (error `PT404`, also for unknown books);
+4. enforces a per-book cooldown of **2 minutes** and a per-user cap of **20 requests per rolling 24 hours** (error `PT429`, which PostgREST returns as HTTP 429);
+5. records the request in `parse_requests` and sets the book's `status = 'processing'`, `error_log = NULL`.
+
+This is the only way a user can (re)queue a book. The limits are constants at the top of the function; changing them needs a new migration.
+

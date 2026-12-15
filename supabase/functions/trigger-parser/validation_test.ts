@@ -2,6 +2,7 @@
 // Uses a tiny local assert so the test needs no network imports.
 
 import {
+  classifyRequestParseError,
   corsHeaders,
   isAuthorizedDispatch,
   isOriginAllowed,
@@ -150,4 +151,14 @@ Deno.test("CORS origin handling", () => {
     corsHeaders("https://evil.example", allowed)["Access-Control-Allow-Origin"],
     undefined,
   );
+});
+
+Deno.test("classifyRequestParseError maps request_parse SQLSTATEs", () => {
+  assertEquals(classifyRequestParseError("PT429"), "rate_limited");
+  assertEquals(classifyRequestParseError("PT404"), "not_found");
+  assertEquals(classifyRequestParseError("PT401"), "unauthorized");
+  assertEquals(classifyRequestParseError("42501"), "unauthorized");
+  assertEquals(classifyRequestParseError("XX000"), "error");
+  assertEquals(classifyRequestParseError(undefined), "error");
+  assertEquals(classifyRequestParseError(null), "error");
 });
