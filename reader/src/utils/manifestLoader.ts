@@ -1,6 +1,8 @@
+import { CODEX_BLOCK_TYPES } from '../types/codex';
 import type { CodexManifest, CodexBlockType } from '../types/codex';
 
-const VALID_BLOCK_TYPES: CodexBlockType[] = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'image', 'widget'];
+// Generated from the engine's CodexBlockType enum (scripts/gen_types.py).
+const VALID_BLOCK_TYPES: ReadonlySet<string> = new Set<CodexBlockType>(CODEX_BLOCK_TYPES);
 
 /**
  * Validates a manifest object at runtime.
@@ -43,7 +45,7 @@ export function validateManifest(data: any): asserts data is CodexManifest {
     if (typeof block.page !== 'number') {
       throw new Error(`Block at index ${i} must have a page number`);
     }
-    if (!VALID_BLOCK_TYPES.includes(block.type)) {
+    if (!VALID_BLOCK_TYPES.has(block.type)) {
       throw new Error(`Invalid block type at index ${i}: ${block.type}`);
     }
   }

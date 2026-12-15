@@ -16,9 +16,9 @@ const { src, alt, aspectRatio, width, height, style } = Astro.props;
 
 const containerStyle: Record<string, string> = {};
 if (style) {
-  if (style.margin_top !== undefined) containerStyle['margin-top'] = `${style.margin_top}px`;
-  if (style.margin_bottom !== undefined) containerStyle['margin-bottom'] = `${style.margin_bottom}px`;
-  if (style.text_align !== undefined) containerStyle['text-align'] = style.text_align;
+  if (style.margin_top != null) containerStyle['margin-top'] = `${style.margin_top}px`;
+  if (style.margin_bottom != null) containerStyle['margin-bottom'] = `${style.margin_bottom}px`;
+  if (style.text_align != null) containerStyle['text-align'] = style.text_align;
 }
 
 const imageStyle: Record<string, string> = {};

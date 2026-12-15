@@ -1,5 +1,5 @@
 from enum import Enum
-from typing import Optional
+from typing import Any, Literal, Optional
 from uuid import UUID, uuid4
 from pydantic import BaseModel, Field, computed_field
 
@@ -8,6 +8,9 @@ class CodexBlockType(str, Enum):
     H1 = "h1"
     H2 = "h2"
     H3 = "h3"
+    H4 = "h4"
+    H5 = "h5"
+    H6 = "h6"
     P = "p"
     IMAGE = "image"
     WIDGET = "widget"
@@ -35,14 +38,31 @@ class CodexStyle(BaseModel):
     font_style: Optional[str] = None
 
 
+def _is_none(value: Any) -> bool:
+    return value is None
+
+
 class CodexBlock(BaseModel):
-    """A block of content in a codex."""
+    """A block of content in a codex.
+
+    The optional fields below are only meaningful for some block types and are
+    omitted from serialized output when unset, so text-only manifests stay
+    compact and unchanged.
+    """
     id: UUID = Field(default_factory=uuid4)
     type: CodexBlockType
     content: str
     page: int = 1
     style: CodexStyle = Field(default_factory=CodexStyle)
     bbox: CodexBBox
+    # Heading blocks: explicit level overriding the one implied by `type`.
+    level: Optional[Literal[1, 2, 3, 4, 5, 6]] = Field(default=None, exclude_if=_is_none)
+    # Image blocks: image URL/path, alt text and width/height ratio.
+    src: Optional[str] = Field(default=None, exclude_if=_is_none)
+    alt: Optional[str] = Field(default=None, exclude_if=_is_none)
+    aspect_ratio: Optional[float] = Field(default=None, gt=0, exclude_if=_is_none)
+    # Widget blocks: free-form widget configuration (e.g. widget_type, video_id).
+    properties: Optional[dict[str, Any]] = Field(default=None, exclude_if=_is_none)
 
 
 class CodexSEO(BaseModel):

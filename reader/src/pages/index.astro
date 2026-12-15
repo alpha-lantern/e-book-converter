@@ -14,7 +14,7 @@ const supabaseAnonKey = import.meta.env.PUBLIC_SUPABASE_ANON_KEY || 'sb_publisha
 
 // SEO Metadata Extraction
 const seoTitle = meta.seo?.title || meta.title;
-const seoDescription = meta.seo?.description || meta.description;
+const seoDescription = meta.seo?.description || meta.description || undefined;
 const seoKeywords = meta.seo?.keywords;
 ---
 

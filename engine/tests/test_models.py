@@ -180,3 +180,42 @@ def test_codex_manifest_block_map():
     assert manifest.block_map[block1.id] == block1
     assert manifest.block_map[block2.id] == block2
     assert isinstance(manifest.block_map, dict)
+
+def test_codex_block_type_includes_reader_types():
+    """Block types the reader renders (h4-h6, image, widget) are valid engine types."""
+    values = {t.value for t in CodexBlockType}
+    assert {"h1", "h2", "h3", "h4", "h5", "h6", "p", "image", "widget"} <= values
+
+
+def test_codex_block_optional_fields_omitted_when_unset():
+    """Image/widget/heading fields stay out of serialized text blocks."""
+    block = CodexBlock(type=CodexBlockType.P, content="Text", bbox=CodexBBox(x0=0, y0=0, x1=1, y1=1))
+    data = json.loads(block.model_dump_json())
+    for field in ("level", "src", "alt", "aspect_ratio", "properties"):
+        assert field not in data
+
+
+def test_codex_block_image_and_widget_fields_round_trip():
+    """Image and widget blocks keep their extra fields through JSON."""
+    bbox = CodexBBox(x0=0, y0=0, x1=1, y1=1)
+    image = CodexBlock(type="image", content="", bbox=bbox, src="/img/a.png", alt="A", aspect_ratio=1.5)
+    widget = CodexBlock(
+        type="widget", content="Video", bbox=bbox, properties={"widget_type": "youtube", "video_id": "abc"}
+    )
+    heading = CodexBlock(type="h4", content="Sub", bbox=bbox, level=4)
+
+    for block in (image, widget, heading):
+        restored = CodexBlock.model_validate_json(block.model_dump_json())
+        assert restored == block
+
+    assert json.loads(image.model_dump_json())["src"] == "/img/a.png"
+    assert json.loads(widget.model_dump_json())["properties"]["video_id"] == "abc"
+
+
+def test_codex_block_new_field_validation():
+    """Invalid heading levels and non-positive aspect ratios are rejected."""
+    bbox = CodexBBox(x0=0, y0=0, x1=1, y1=1)
+    with pytest.raises(ValidationError):
+        CodexBlock(type="h1", content="x", bbox=bbox, level=7)
+    with pytest.raises(ValidationError):
+        CodexBlock(type="image", content="", bbox=bbox, aspect_ratio=0)

@@ -93,7 +93,7 @@ export const ReadingView: React.FC<ReadingViewProps> = ({ blocks, chapters }) =>
              {block.type === 'image' && (
                <figure className="my-8">
                  <img 
-                   src={typeof block.src === 'string' ? block.src : (block.src as any)?.src} 
+                   src={block.src ?? undefined}
                    alt={block.alt || 'Book image'} 
                    className="rounded-2xl shadow-2xl w-full border border-border-main"
                  />

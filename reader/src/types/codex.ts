@@ -1,55 +1,21 @@
-import type { ImageMetadata } from 'astro';
+/**
+ * Codex manifest types for the reader.
+ *
+ * The manifest shape is owned by the engine's Pydantic models
+ * (engine/codex_engine/models.py). Everything here is re-exported from the
+ * generated file; regenerate it with `python scripts/gen_types.py` from the
+ * repo root instead of editing types by hand.
+ *
+ * Note: `CodexBlock.src` is deliberately just `string`. Manifests are JSON, so
+ * they can never carry Astro's `ImageMetadata`; components that also accept
+ * locally imported images (e.g. BookImage) declare that in their own props.
+ */
+export * from './codex.generated';
 
-export interface CodexStyle {
-  font_size?: number;
-  font_weight?: string;
-  line_height?: number;
-  color?: string;
-  text_align?: 'left' | 'center' | 'right' | 'justify';
-  margin_top?: number;
-  margin_bottom?: number;
-  font_family?: string;
-  text_decoration?: string;
-  font_style?: string;
-}
+import type { CodexBlockType } from './codex.generated';
 
-export type CodexBlockType = 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6' | 'p' | 'image' | 'widget';
+/** Heading levels the reader can render (h1-h6). */
+export type HeadingLevel = 1 | 2 | 3 | 4 | 5 | 6;
 
-export interface CodexBlock {
-  id: string;
-  type: CodexBlockType;
-  content?: string;
-  page: number;
-  src?: string | ImageMetadata;
-  alt?: string;
-  level?: 1 | 2 | 3 | 4 | 5 | 6;
-  style?: CodexStyle;
-  properties?: Record<string, unknown>;
-  aspect_ratio?: number;
-}
-
-export interface CodexSEO {
-  title?: string;
-  description?: string;
-  keywords?: string[];
-}
-
-export interface CodexChapter {
-  title: string;
-  page: number;
-}
-
-export interface CodexMeta {
-  title: string;
-  description?: string;
-  author?: string;
-  date?: string;
-  chapters: CodexChapter[];
-  seo?: CodexSEO;
-}
-
-export interface CodexManifest {
-  version: string;
-  meta: CodexMeta;
-  blocks: CodexBlock[];
-}
+/** Block types that render as headings. */
+export type HeadingBlockType = Extract<CodexBlockType, `h${HeadingLevel}`>;

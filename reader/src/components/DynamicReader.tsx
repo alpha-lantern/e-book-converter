@@ -97,7 +97,7 @@ export const DynamicReader: React.FC<DynamicReaderProps> = ({
     );
   }
 
-  const { meta, blocks } = manifest;
+  const { meta, blocks = [] } = manifest;
   const chapters = meta.chapters || [];
   const totalPages = chapters.length || 1;
 
