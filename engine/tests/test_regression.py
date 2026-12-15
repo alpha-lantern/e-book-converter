@@ -31,9 +31,7 @@ def test_regression(tmp_path):
     for block in actual.get("blocks", []):
         block.pop("id", None)
         
-    # Strip block_map as its keys are the random UUIDs
-    # (Since block_map is just a dictionary version of blocks, comparing blocks is sufficient)
-    expected.pop("block_map", None)
-    actual.pop("block_map", None)
+    # block_map is a runtime-only lookup and must never be serialized
+    assert "block_map" not in actual
 
     assert actual == expected, "Parsed JSON does not match the expected golden master"
