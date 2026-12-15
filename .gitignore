@@ -226,6 +226,8 @@ book_export.zip
 ebook-test.pdf
 receta-test.pdf
 manifest.json
+# Images written by `./dev parse` next to manifest.json (may be a client's book).
+/assets/
 
 # AI
 .agents/
