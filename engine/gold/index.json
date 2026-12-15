@@ -1,0 +1,85 @@
+{
+  "format_version": 1,
+  "documents": [
+    {
+      "id": "a_simple_prose",
+      "kind": "synthetic",
+      "pdf": "pdfs/a_simple_prose.pdf",
+      "expected": "expected/a_simple_prose.json",
+      "status": "labelled",
+      "description": "Single-column prose with h1/h2/h3 headings at distinct sizes (24/18/14pt, body 11pt)."
+    },
+    {
+      "id": "b_two_column",
+      "kind": "synthetic",
+      "pdf": "pdfs/b_two_column.pdf",
+      "expected": "expected/b_two_column.json",
+      "status": "labelled",
+      "description": "Full-width h1, then a two-column body whose column baselines are aligned."
+    },
+    {
+      "id": "c_running_heads",
+      "kind": "synthetic",
+      "pdf": "pdfs/c_running_heads.pdf",
+      "expected": "expected/c_running_heads.json",
+      "status": "labelled",
+      "description": "Multi-page prose with a running header on every page and centred page numbers."
+    },
+    {
+      "id": "d_lists",
+      "kind": "synthetic",
+      "pdf": "pdfs/d_lists.pdf",
+      "expected": "expected/d_lists.json",
+      "status": "labelled",
+      "description": "A bulleted list and a numbered list, including list items that wrap onto a second line."
+    },
+    {
+      "id": "e_hyphenation",
+      "kind": "synthetic",
+      "pdf": "pdfs/e_hyphenation.pdf",
+      "expected": "expected/e_hyphenation.json",
+      "status": "labelled",
+      "description": "Paragraphs with words hyphenated across line breaks (radi-ator, ex-plained, land-lord, ...)."
+    },
+    {
+      "id": "f_bold_heading",
+      "kind": "synthetic",
+      "pdf": "pdfs/f_bold_heading.pdf",
+      "expected": "expected/f_bold_heading.json",
+      "status": "labelled",
+      "description": "Section headings set in bold at body size (11pt), plus a paragraph with a bold run-in 'Tip:'."
+    },
+    {
+      "id": "g_page_break",
+      "kind": "synthetic",
+      "pdf": "pdfs/g_page_break.pdf",
+      "expected": "expected/g_page_break.json",
+      "status": "labelled",
+      "description": "Single-column prose where at least one paragraph continues from one page to the next."
+    },
+    {
+      "id": "h_image_caption",
+      "kind": "synthetic",
+      "pdf": "pdfs/h_image_caption.pdf",
+      "expected": "expected/h_image_caption.json",
+      "status": "labelled",
+      "description": "An embedded raster image followed by an italic 9pt caption between two paragraphs."
+    },
+    {
+      "id": "receta_test",
+      "kind": "real",
+      "pdf": "pdfs/receta-test.pdf",
+      "expected": null,
+      "status": "awaiting human labelling",
+      "description": "Spanish vegan recipe web page printed to PDF (image-only, no text layer)."
+    },
+    {
+      "id": "ebook_test",
+      "kind": "real",
+      "pdf": "pdfs/ebook-test.pdf",
+      "expected": null,
+      "status": "awaiting human labelling",
+      "description": "Spanish recipe e-book exported from Google Docs (emoji, bullets, numbered steps)."
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "format_version": 1,
+  "id": "e_hyphenation",
+  "pdf": "pdfs/e_hyphenation.pdf",
+  "source": "synthetic (engine/gold/generate.py)",
+  "description": "Paragraphs with words hyphenated across line breaks (radi-ator, ex-plained, land-lord, ...).",
+  "notes": "Line-final hyphens are soft (typesetting) hyphens and must be removed when joining: 'radiator', 'explained', 'landlord', 'maintenance', 'understand'. The mid-line compound 'state-of-the-art' is a real hyphenated word and must be preserved.",
+  "pages": 1,
+  "blocks": [
+    {
+      "type": "h1",
+      "text": "Notes on Maintenance"
+    },
+    {
+      "type": "p",
+      "text": "The heating engineer explained that the radiator had been installed incorrectly, which explained the persistent noise and the uneven warmth in the bedroom. A state-of-the-art thermostat was recommended, although the landlord remained unconvinced about the expense."
+    },
+    {
+      "type": "p",
+      "text": "Afterwards the family compared several maintenance contracts and chose the simplest one. Its conditions were easy to understand and the monthly fee was reasonable."
+    }
+  ]
+}

@@ -37,6 +37,7 @@ Usage:
   ./dev admin                            Launch Flutter Admin Dashboard (Web release mode)
   ./dev export <manifest.json>           Package an E-book into a standalone PWA zip
   ./dev test                             Run all unit test suites (Python & Flutter)
+  ./dev score [--json] [--doc ID]        Score the parser against the gold set (engine/gold)
   ./dev help                             Display this help message
 
 Examples:
@@ -44,6 +45,7 @@ Examples:
   ./dev reader
   ./dev admin
   ./dev export manifest.json
+  ./dev score --json > score.json
 EOF
 }
 
@@ -106,6 +108,13 @@ case "$1" in
         echo "--- Running Admin Flutter Tests ---"
         cd "$PROJECT_ROOT/admin"
         flutter test
+        ;;
+
+    score)
+        shift
+        ensure_venv
+        export PYTHONPATH="$PROJECT_ROOT/engine:$PYTHONPATH"
+        python3 -m codex_engine.scoring "$@"
         ;;
 
     help|--help|-h|"")

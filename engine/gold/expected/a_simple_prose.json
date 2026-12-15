@@ -1,0 +1,59 @@
+{
+  "format_version": 1,
+  "id": "a_simple_prose",
+  "pdf": "pdfs/a_simple_prose.pdf",
+  "source": "synthetic (engine/gold/generate.py)",
+  "description": "Single-column prose with h1/h2/h3 headings at distinct sizes (24/18/14pt, body 11pt).",
+  "notes": "Baseline case. Headings are bold and larger than body text.",
+  "pages": 2,
+  "blocks": [
+    {
+      "type": "h1",
+      "text": "Running a Calm Household"
+    },
+    {
+      "type": "p",
+      "text": "The dog insisted on a walk at precisely the moment dinner reached the table. The children learned to sort recycling by colour long before they could read the labels. A long weekend gave everyone a chance to rest without any plans at all."
+    },
+    {
+      "type": "h2",
+      "text": "Why Routines Matter"
+    },
+    {
+      "type": "p",
+      "text": "Small routines, repeated often, tend to outlast ambitious plans written in a single burst of energy. The vegetable garden produced more courgettes than anyone could reasonably eat. The laundry basket in the hallway served as a quiet signal that the week was running late. Neighbours exchanged surplus jam, eggs and gossip over the garden fence."
+    },
+    {
+      "type": "p",
+      "text": "The basement flooded once, and since then everything has been stored on shelves. A shared list only works when everyone trusts that it reflects reality. Moving house revealed boxes that had remained sealed since the previous move."
+    },
+    {
+      "type": "h3",
+      "text": "Starting Small"
+    },
+    {
+      "type": "p",
+      "text": "A neighbour offered to water the plants while the family travelled to the coast. The old recipe book was stained with flour, tomato sauce and decades of careful annotations. Doctor appointments, dentist visits and vaccination dates all lived in different apps."
+    },
+    {
+      "type": "h2",
+      "text": "Sharing the Load"
+    },
+    {
+      "type": "p",
+      "text": "School holidays required a level of coordination usually reserved for airports. Nobody could explain why the spare keys were kept inside an empty biscuit tin. Morning light filled the narrow balcony where the herbs grew in mismatched clay pots. The cat claimed the warmest chair in the living room as soon as it was vacated."
+    },
+    {
+      "type": "h3",
+      "text": "Weekly Reviews"
+    },
+    {
+      "type": "p",
+      "text": "Visitors rarely noticed the clutter, yet it weighed on the people who lived there. The bicycle chain needed oil after every week of riding through puddles. Planning meals in advance meant fewer late-night trips to the corner shop."
+    },
+    {
+      "type": "p",
+      "text": "A forgotten parcel waited at the post office for almost three weeks. An evening without screens became a small weekly tradition worth protecting."
+    }
+  ]
+}
