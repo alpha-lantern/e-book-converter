@@ -64,22 +64,6 @@
       "expected": "expected/h_image_caption.json",
       "status": "labelled",
       "description": "An embedded raster image followed by an italic 9pt caption between two paragraphs."
-    },
-    {
-      "id": "receta_test",
-      "kind": "real",
-      "pdf": "pdfs/receta-test.pdf",
-      "expected": null,
-      "status": "awaiting human labelling",
-      "description": "Spanish vegan recipe web page printed to PDF (image-only, no text layer)."
-    },
-    {
-      "id": "ebook_test",
-      "kind": "real",
-      "pdf": "pdfs/ebook-test.pdf",
-      "expected": null,
-      "status": "awaiting human labelling",
-      "description": "Spanish recipe e-book exported from Google Docs (emoji, bullets, numbered steps)."
     }
   ]
 }

@@ -41,7 +41,7 @@ Usage:
   ./dev help                             Display this help message
 
 Examples:
-  ./dev parse receta-test.pdf manifest.json
+  ./dev parse engine/gold/private/book.pdf manifest.json
   ./dev reader
   ./dev admin
   ./dev export manifest.json
@@ -72,8 +72,17 @@ case "$1" in
             echo "Installing Node dependencies..."
             npm install --legacy-peer-deps
         fi
+        # Never write into the tracked fixture (mock_manifest.json): it is public, synthetic
+        # content. A locally parsed manifest goes to the gitignored local_manifest.json, which
+        # the pages prefer when present (see src/utils/bundledManifest.ts).
+        LOCAL_MANIFEST="src/fixtures/local_manifest.json"
         if [ -f "$PROJECT_ROOT/manifest.json" ]; then
-            cp "$PROJECT_ROOT/manifest.json" src/fixtures/mock_manifest.json
+            cp "$PROJECT_ROOT/manifest.json" "$LOCAL_MANIFEST"
+            echo "Using ./manifest.json (copied to reader/$LOCAL_MANIFEST, gitignored)"
+        elif [ -f "$LOCAL_MANIFEST" ]; then
+            echo "Using existing reader/$LOCAL_MANIFEST (delete it to see the synthetic sample)"
+        else
+            echo "No ./manifest.json found; showing the synthetic sample book"
         fi
         npm run dev
         ;;

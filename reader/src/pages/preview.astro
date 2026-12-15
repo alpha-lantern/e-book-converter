@@ -1,10 +1,10 @@
 ---
 import Layout from '../layouts/Layout.astro';
 import DynamicReader from '../components/DynamicReader';
-import mockManifest from '../fixtures/mock_manifest.json';
+import { bundledManifest } from '../utils/bundledManifest';
 import { loadManifest } from '../utils/manifestLoader';
 
-const fallbackManifest = await loadManifest(mockManifest);
+const fallbackManifest = await loadManifest(bundledManifest);
 ---
 
 <Layout title="Codex Reader - Live Preview" description="Interactive E-Book Live Preview">

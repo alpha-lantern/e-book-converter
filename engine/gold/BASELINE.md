@@ -3,7 +3,8 @@
 - **Date:** 2026-12-15
 - **Commit measured:** `43af8cf` (branch `worktree-agent-a5d56686e12ff5a76`, parser as on `main` at `3e65e98`, plus the `convert()` refactor, which does not change output)
 - **Command:** `./dev score`
-- **Real PDFs:** copied locally into `engine/gold/pdfs/` (not committed; see README)
+- **Private PDFs:** two private real-world samples were scored locally (sanity checks only; not
+  committed, rows omitted here). See `engine/gold/private/README.md`.
 
 > Work on heuristics on another Phase 0 branch may shift these numbers once merged. Re-run and
 > record a new baseline after merging; do not compare across branches.
@@ -18,8 +19,6 @@
 | f_bold_heading | scored | 7/20 | 1.000 (1.000/1.000) | 0.480 (0.316/1.000) | 0.000 (0.000/0.000) | - | - | 1.000 | short_paragraphs(line-per-block?) |
 | g_page_break | scored | 8/39 | 1.000 (1.000/1.000) | 0.311 (0.184/1.000) | 1.000 (1.000/1.000) | - | - | 1.000 | short_paragraphs(line-per-block?) |
 | h_image_caption | scored | 5/11 | 1.000 (1.000/1.000) | 0.462 (0.300/1.000) | 1.000 (1.000/1.000) | - | 0.000 | 1.000 | short_paragraphs(line-per-block?) |
-| receta_test | unlabelled | -/0 | - | - | - | - | - | - | no_blocks, no_text_layer(needs OCR?); raw-text R n/a; types {} |
-| ebook_test | unlabelled | -/204 | - | - | - | - | - | - | short_paragraphs(line-per-block?), raw_text_recall<98%; raw-text R 0.978; types {'h1': 2, 'h3': 5, 'p': 197} |
 | MEAN (labelled) | 8 docs |  | 0.966 (0.969/0.965) | 0.446 (0.294/1.000) | 0.833 | 0.000 | 0.000 | 0.983 | crashed 0, missing 0 |
 
 Legend: text = word-multiset F1 (recall/precision); seg = block-boundary F1 (precision/recall); head = heading F1 with level (precision/recall); order = share of block pairs in correct order. See engine/gold/README.md.
@@ -34,7 +33,8 @@ Legend: text = word-multiset F1 (recall/precision); seg = block-boundary F1 (pre
   (`often,Grandmother`). This lowers text recall to 0.858, reading order to 0.867 and heading F1
   to 0.667, because the `Seasonal Habits` heading is merged with right-column text.
 - **Span joins lose spaces.** Bullets fuse with the first word (`•Water`), which costs `d` 2.7%
-  of its text. Emoji fuse with labels (`💡Tip:`) in `ebook_test`.
+  of its text. Emoji fuse with the following label the same way in one of the
+  private samples.
 - **Hyphenation is not repaired (`e`).** `radi-` + `ator` are scored as wrong words, giving
   text F1 0.885.
 - **Page furniture is not stripped (`c`).** The running header and page numbers lower text
@@ -44,7 +44,6 @@ Legend: text = word-multiset F1 (recall/precision); seg = block-boundary F1 (pre
   - A 24pt title that wraps onto two lines becomes two `h1` blocks, so `f` heading F1 is 0.000.
 - **Lists, images and captions do not exist as types.** `li` F1 and `image` F1 are 0.000. The
   parser has no `li` type and emits no image blocks.
-- **`receta_test` has no text layer.** It is an image-only "Microsoft: Print To PDF" document, so
-  the parser emits 0 blocks. Supporting it requires OCR, which is out of scope for the
-  heuristics rewrite.
+- **One private sample has no text layer** (image-only PDF), so the parser emits 0 blocks.
+  Supporting it requires OCR, which is out of scope for the heuristics rewrite.
 - **Reading order is otherwise perfect (1.000)** on single-column documents.
