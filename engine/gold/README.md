@@ -178,6 +178,12 @@ Rules:
   test set in machine learning. A heuristic that only exists to pass one holdout case defeats
   its purpose.
 - `./dev score --set holdout [--pipeline v2] [--json] [--doc ID]` scores it.
+- **Lifecycle.** Once a holdout set has been used to accept a phase it is no longer blind: it
+  becomes part of the regression suite (CI's quality gate runs it on every push, see
+  `thresholds.json`). Before the next phase that substantially changes the parser (e.g. OCR, new
+  layout heuristics), generate a *fresh* holdout set with new cases, keep it out of the parser
+  authors' hands until that phase ends, then retire it into the regression suite the same way.
+  The Phase 1 holdout (`ho01`-`ho12`) was retired this way on 2026-12-15.
   `scoring.run(..., doc_set="holdout")` does the same from Python. Private documents are never
   discovered for the holdout set. Its `MEAN (labelled)` is a separate number and is never mixed
   with the gold aggregate.

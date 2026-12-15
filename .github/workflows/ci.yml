@@ -58,6 +58,9 @@ jobs:
       - name: Check generated types are in sync
         run: python scripts/gen_types.py --check
 
+      - name: Check reader fixture is up to date
+        run: python scripts/make_reader_fixture.py --check
+
   quality:
     name: Parser quality gate (gold + holdout, v2)
     runs-on: ubuntu-latest
