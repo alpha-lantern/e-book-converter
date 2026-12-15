@@ -75,13 +75,23 @@ case "$1" in
         # Never write into the tracked fixture (mock_manifest.json): it is public, synthetic
         # content. A locally parsed manifest goes to the gitignored local_manifest.json, which
         # the pages prefer when present (see src/utils/bundledManifest.ts).
+        # Its images ("assets/<id>.webp", relative to the manifest) are copied to the gitignored
+        # public/local-assets/assets/, which the reader uses as the local manifest's directory.
         LOCAL_MANIFEST="src/fixtures/local_manifest.json"
+        LOCAL_ASSETS="public/local-assets"
         if [ -f "$PROJECT_ROOT/manifest.json" ]; then
             cp "$PROJECT_ROOT/manifest.json" "$LOCAL_MANIFEST"
+            rm -rf "$LOCAL_ASSETS"
+            if [ -d "$PROJECT_ROOT/assets" ]; then
+                mkdir -p "$LOCAL_ASSETS/assets"
+                find "$PROJECT_ROOT/assets" -maxdepth 1 -type f -name '*.webp' -exec cp {} "$LOCAL_ASSETS/assets/" \;
+                echo "Copied ./assets/*.webp to reader/$LOCAL_ASSETS/assets (gitignored)"
+            fi
             echo "Using ./manifest.json (copied to reader/$LOCAL_MANIFEST, gitignored)"
         elif [ -f "$LOCAL_MANIFEST" ]; then
             echo "Using existing reader/$LOCAL_MANIFEST (delete it to see the synthetic sample)"
         else
+            rm -rf "$LOCAL_ASSETS"
             echo "No ./manifest.json found; showing the synthetic sample book"
         fi
         npm run dev
