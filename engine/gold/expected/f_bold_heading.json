@@ -1,0 +1,39 @@
+{
+  "format_version": 1,
+  "id": "f_bold_heading",
+  "pdf": "pdfs/f_bold_heading.pdf",
+  "source": "synthetic (engine/gold/generate.py)",
+  "description": "Section headings set in bold at body size (11pt), plus a paragraph with a bold run-in 'Tip:'.",
+  "notes": "Font size alone cannot detect the h2 headings; they are standalone bold lines followed by spacing. The 'Tip:' paragraph starts in bold but is a normal paragraph (negative case). The 24pt h1 title wraps onto two lines and is still ONE expected heading.",
+  "pages": 1,
+  "blocks": [
+    {
+      "type": "h1",
+      "text": "A Practical Guide to Errands"
+    },
+    {
+      "type": "p",
+      "text": "Some chores are invisible until they are left undone for several days in a row. Quiet evenings were spent sorting photographs into albums by year and season. A long weekend gave everyone a chance to rest without any plans at all."
+    },
+    {
+      "type": "h2",
+      "text": "Planning the Route"
+    },
+    {
+      "type": "p",
+      "text": "Taking stock of what already worked was more useful than chasing new systems. An evening without screens became a small weekly tradition worth protecting. Grocery shopping took longer than expected because nobody remembered what was already in the pantry."
+    },
+    {
+      "type": "p",
+      "text": "Tip: The vegetable garden produced more courgettes than anyone could reasonably eat. Moving house revealed boxes that had remained sealed since the previous move."
+    },
+    {
+      "type": "h2",
+      "text": "Handling Returns"
+    },
+    {
+      "type": "p",
+      "text": "The basement flooded once, and since then everything has been stored on shelves. Cooking together on Fridays turned a chore into the highlight of the week. Plastic containers outnumbered their matching lids by a ratio of three to one."
+    }
+  ]
+}

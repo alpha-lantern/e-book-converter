@@ -1,4 +1,6 @@
 import json
+import re
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Optional
 import typer
@@ -10,6 +12,83 @@ from .models import CodexManifest, CodexMeta, CodexSEO, CodexChapter, CodexBlock
 
 app = typer.Typer(help="Project Codex: PDF to JSON Semantic Parser")
 console = Console()
+
+
+def convert(pdf_path: Path, console: Optional[Console] = None) -> CodexManifest:
+    """
+    Runs the full PDF -> CodexManifest pipeline and returns the manifest.
+
+    Pure with respect to the filesystem (reads ``pdf_path`` only, writes nothing).
+    When ``console`` is given, progress messages are printed exactly as the
+    ``parse`` CLI command always has; when omitted, the conversion is silent.
+    """
+    pdf_path = Path(pdf_path)
+
+    def _print(*args, **kwargs):
+        if console is not None:
+            console.print(*args, **kwargs)
+
+    def _status(message: str):
+        return console.status(message) if console is not None else nullcontext()
+
+    # 1. First pass: Calculate Base Size for the document
+    all_spans = []
+    metadata = {"title": "", "author": ""}
+
+    with _status("[bold green]Extracting text and calculating base font size..."):
+        for chunk in stream_text_with_metadata(str(pdf_path)):
+            if chunk["type"] == "metadata":
+                metadata = chunk["data"]
+            elif chunk["type"] == "span":
+                all_spans.append(chunk["data"])
+
+    if not all_spans:
+        _print("[yellow]Warning:[/yellow] No text content found in PDF.")
+        base_size = 12.0
+        global_max_size = 12.0
+    else:
+        base_size = calculate_base_size(all_spans)
+        global_max_size = max((float(span.get("size", 0)) for span in all_spans), default=base_size)
+
+    _print(f"[green]Base font size detected:[/green] {base_size}pt")
+
+    # 2. Second pass: Cluster spans and classify blocks
+    blocks = []
+    chapters = []
+    with _status("[bold green]Classifying semantic blocks..."):
+        lines = cluster_spans_by_y(all_spans)
+        for line in lines:
+            try:
+                # Every span in the line should have the same page number
+                # thanks to our update to cluster_spans_by_y
+                page_number = line[0].get("page", 1) + 1 # fitz uses 0-based indexing
+
+                block = classify_block(line, base_size, page_number=page_number, global_max_size=global_max_size)
+                blocks.append(block)
+
+                # Automatic TOC detection: Detect chapters from H1, H2, and H3 blocks
+                if block.type in [CodexBlockType.H1, CodexBlockType.H2, CodexBlockType.H3]:
+                    clean_title = re.sub(r'\*+', '', block.content).strip()
+                    chapters.append(CodexChapter(title=clean_title, page=block.page))
+            except ValueError:
+                continue
+
+    # 3. Assemble the Manifest
+    return CodexManifest(
+        meta=CodexMeta(
+            title=metadata.get("title") or pdf_path.stem.replace("_", " ").title(),
+            author=metadata.get("author") or "Unknown Author",
+            base_size=base_size,
+            chapters=chapters,
+            seo=CodexSEO(
+                title=metadata.get("title"),
+                description=f"Digitized version of {pdf_path.name}"
+            )
+        ),
+        blocks=blocks,
+        assets={}
+    )
+
 
 @app.command()
 def parse(
@@ -26,68 +105,11 @@ def parse(
 
     console.print(f"[blue]Processing:[/blue] {pdf_path.name}")
 
-    # 1. First pass: Calculate Base Size for the document
-    all_spans = []
-    metadata = {"title": "", "author": ""}
-    
-    with console.status("[bold green]Extracting text and calculating base font size..."):
-        for chunk in stream_text_with_metadata(str(pdf_path)):
-            if chunk["type"] == "metadata":
-                metadata = chunk["data"]
-            elif chunk["type"] == "span":
-                all_spans.append(chunk["data"])
-
-    if not all_spans:
-        console.print("[yellow]Warning:[/yellow] No text content found in PDF.")
-        base_size = 12.0
-        global_max_size = 12.0
-    else:
-        base_size = calculate_base_size(all_spans)
-        global_max_size = max((float(span.get("size", 0)) for span in all_spans), default=base_size)
-    
-    console.print(f"[green]Base font size detected:[/green] {base_size}pt")
-
-    # 2. Second pass: Cluster spans and classify blocks
-    blocks = []
-    chapters = []
-    with console.status("[bold green]Classifying semantic blocks..."):
-        lines = cluster_spans_by_y(all_spans)
-        for line in lines:
-            try:
-                # Every span in the line should have the same page number
-                # thanks to our update to cluster_spans_by_y
-                page_number = line[0].get("page", 1) + 1 # fitz uses 0-based indexing
-                
-                block = classify_block(line, base_size, page_number=page_number, global_max_size=global_max_size)
-                blocks.append(block)
-
-                # Automatic TOC detection: Detect chapters from H1, H2, and H3 blocks
-                if block.type in [CodexBlockType.H1, CodexBlockType.H2, CodexBlockType.H3]:
-                    import re
-                    clean_title = re.sub(r'\*+', '', block.content).strip()
-                    chapters.append(CodexChapter(title=clean_title, page=block.page))
-            except ValueError as e:
-                continue
-
-    # 3. Assemble the Manifest
-    manifest = CodexManifest(
-        meta=CodexMeta(
-            title=metadata.get("title") or pdf_path.stem.replace("_", " ").title(),
-            author=metadata.get("author") or "Unknown Author",
-            base_size=base_size,
-            chapters=chapters,
-            seo=CodexSEO(
-                title=metadata.get("title"),
-                description=f"Digitized version of {pdf_path.name}"
-            )
-        ),
-        blocks=blocks,
-        assets={}
-    )
+    manifest = convert(pdf_path, console=console)
 
     # 4. Export
     json_data = manifest.model_dump(mode='json')
-    
+
     if output:
         with open(output, "w", encoding="utf-8") as f:
             json.dump(json_data, f, indent=4 if pretty else None)

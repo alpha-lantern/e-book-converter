@@ -1,0 +1,66 @@
+{
+  "format_version": 1,
+  "id": "c_running_heads",
+  "pdf": "pdfs/c_running_heads.pdf",
+  "source": "synthetic (engine/gold/generate.py)",
+  "description": "Multi-page prose with a running header on every page and centred page numbers.",
+  "notes": "Running header text 'The Household Ledger · Quarterly Notes' and page numbers are page furniture and MUST NOT appear in output; they are absent from the expected blocks.",
+  "pages": 2,
+  "blocks": [
+    {
+      "type": "h1",
+      "text": "The Household Ledger"
+    },
+    {
+      "type": "h2",
+      "text": "Part 1: Income"
+    },
+    {
+      "type": "p",
+      "text": "Doctor appointments, dentist visits and vaccination dates all lived in different apps. Every Sunday evening the family sat down to decide who would handle the week's errands. The laundry basket in the hallway served as a quiet signal that the week was running late."
+    },
+    {
+      "type": "p",
+      "text": "A simple rota on the fridge ended most arguments about whose turn it was. Borrowed tools have a way of disappearing into other people's garages for years. Window boxes of geraniums brightened the grey facade of the apartment block. Leftovers from Tuesday quietly became the foundation of Wednesday's soup."
+    },
+    {
+      "type": "p",
+      "text": "The smoke alarm chirped at three in the morning to report a failing battery. The washing machine announced the end of each cycle with an unreasonably cheerful tune. Paying bills on the first of the month removed a surprising amount of background worry."
+    },
+    {
+      "type": "h2",
+      "text": "Part 2: Expenses"
+    },
+    {
+      "type": "p",
+      "text": "An honest look at the budget revealed several subscriptions nobody used any more. Cooking together on Fridays turned a chore into the highlight of the week. Some chores are invisible until they are left undone for several days in a row."
+    },
+    {
+      "type": "p",
+      "text": "Rain gutters filled with leaves each autumn despite repeated promises to clear them. The broken shelf in the study held exactly the books nobody wanted to read. Small routines, repeated often, tend to outlast ambitious plans written in a single burst of energy. Planning meals in advance meant fewer late-night trips to the corner shop."
+    },
+    {
+      "type": "p",
+      "text": "Winter coats migrated from the hallway to the attic and back again each year. A long weekend gave everyone a chance to rest without any plans at all. Visitors rarely noticed the clutter, yet it weighed on the people who lived there."
+    },
+    {
+      "type": "h2",
+      "text": "Part 3: Savings"
+    },
+    {
+      "type": "p",
+      "text": "The dog insisted on a walk at precisely the moment dinner reached the table. Every appliance in the house seemed to need servicing during the same rainy month. Fresh bread from the bakery on the corner disappeared before it could cool."
+    },
+    {
+      "type": "p",
+      "text": "Taking stock of what already worked was more useful than chasing new systems. The vegetable garden produced more courgettes than anyone could reasonably eat. The heating engineer arrived two hours late and left without fixing the radiator. Neighbours exchanged surplus jam, eggs and gossip over the garden fence."
+    },
+    {
+      "type": "p",
+      "text": "School holidays required a level of coordination usually reserved for airports. Lists of gift ideas were collected throughout the year rather than in December. Old paint tins accumulated in the shed waiting for a project that never came."
+    }
+  ],
+  "split_across_pages": [
+    7
+  ]
+}
