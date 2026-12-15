@@ -12,6 +12,9 @@
 --                       rewritten so they never cast user-controlled names.
 --   4. parse_requests   + request_parse(): per-book cooldown and per-user daily
 --                       cap for parser dispatches (GitHub Actions minutes).
+--   5. profiles         owners read their own profile and may update only
+--                       full_name / organization_name / avatar_url; plan_level
+--                       and id are trusted-role only; no client INSERT/DELETE.
 --
 -- "Trusted" roles below = postgres, service_role, supabase_admin. Everything
 -- else (authenticated, anon, any future role) is treated as untrusted, so the
@@ -452,3 +455,71 @@ COMMENT ON FUNCTION public.request_parse(uuid) IS
 
 REVOKE ALL ON FUNCTION public.request_parse(uuid) FROM PUBLIC, anon, service_role;
 GRANT EXECUTE ON FUNCTION public.request_parse(uuid) TO authenticated;
+
+-- =============================================================================
+-- 5. PROFILES
+-- =============================================================================
+
+-- 5a. The old "Users can manage their own profiles" FOR ALL policy let a user
+--     set their own plan_level (feature access / billing tier), insert extra
+--     rows and delete their profile (which cascades to all their books).
+--     Profiles are created by the handle_new_user trigger on auth.users
+--     (SECURITY DEFINER, runs as postgres), so clients need no INSERT. Account
+--     deletion goes through auth.users (cascade), not a client DELETE.
+--     Nothing in admin/, reader/ or scripts/ reads other users' profiles, so
+--     there is no public read policy.
+DROP POLICY IF EXISTS "Users can manage their own profiles" ON public.profiles;
+DROP POLICY IF EXISTS "Owners can view their profile" ON public.profiles;
+DROP POLICY IF EXISTS "Owners can update their profile" ON public.profiles;
+
+CREATE POLICY "Owners can view their profile" ON public.profiles
+    FOR SELECT TO authenticated
+    USING ((SELECT auth.uid()) = id);
+
+CREATE POLICY "Owners can update their profile" ON public.profiles
+    FOR UPDATE TO authenticated
+    USING ((SELECT auth.uid()) = id)
+    WITH CHECK ((SELECT auth.uid()) = id);
+
+-- 5b. Privileges: users can read their own row and update the display fields only.
+REVOKE ALL ON public.profiles FROM PUBLIC, anon;
+REVOKE INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER ON public.profiles FROM authenticated;
+GRANT SELECT ON public.profiles TO authenticated;
+GRANT UPDATE (full_name, organization_name, avatar_url) ON public.profiles TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.profiles TO service_role;
+
+-- 5c. Guard trigger (defence in depth, same pattern as books): untrusted roles
+--     cannot change id, plan_level or created_at, and the editable fields are
+--     length-limited. updated_at is overwritten by set_profiles_updated_at,
+--     which fires after this trigger (name order).
+CREATE OR REPLACE FUNCTION public.profiles_guard_update()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = ''
+AS $$
+BEGIN
+    IF public.is_trusted_writer() THEN
+        RETURN NEW;
+    END IF;
+
+    IF NEW.id IS DISTINCT FROM OLD.id
+       OR NEW.plan_level IS DISTINCT FROM OLD.plan_level
+       OR NEW.created_at IS DISTINCT FROM OLD.created_at
+    THEN
+        RAISE EXCEPTION 'profiles: only full_name, organization_name and avatar_url can be updated'
+            USING ERRCODE = '42501';
+    END IF;
+    IF length(NEW.full_name) > 200
+       OR length(NEW.organization_name) > 200
+       OR length(NEW.avatar_url) > 2048
+    THEN
+        RAISE EXCEPTION 'profiles: value too long' USING ERRCODE = '22001';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS profiles_guard_update ON public.profiles;
+CREATE TRIGGER profiles_guard_update
+    BEFORE UPDATE ON public.profiles
+    FOR EACH ROW EXECUTE FUNCTION public.profiles_guard_update();

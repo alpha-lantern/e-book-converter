@@ -59,7 +59,7 @@ Extends the default Supabase `auth.users` table to store application-specific us
 - **Key Columns:**
   - `plan_level`: Determines feature access (default: `'free'`).
   - `organization_name`: For B2B/Enterprise contexts.
-- **Security:** RLS enabled. Users can only modify their own profile.
+- **Security:** RLS enabled. Users can read their own profile and update only `full_name`, `organization_name` and `avatar_url` (column grants plus the `profiles_guard_update` trigger). `plan_level` and `id` can only be changed by trusted roles (service role / postgres). Clients cannot insert or delete profiles: `handle_new_user` creates them on sign-up, and they are removed with the `auth.users` row.
 
 ### 2. `books`
 The central entity representing a digital asset (converted eBook).
@@ -142,7 +142,7 @@ RLS is enabled on **all** tables to ensure strict data isolation.
 
 | Table | Policy Name | Permission | Condition |
 | :--- | :--- | :--- | :--- |
-| **profiles** | Users manage own | ALL | `auth.uid() = id` |
+| **profiles** | Owners can view / update | SELECT, UPDATE (authenticated) | `auth.uid() = id` |
 | **books** | Owners can view / create / update / delete | SELECT, INSERT, UPDATE, DELETE (authenticated) | `auth.uid() = owner_id` |
 | **books** | Public view published | SELECT | `is_published = TRUE` |
 | **manifests** | Owners can view | SELECT (authenticated) | Parent book belongs to user |
@@ -158,6 +158,7 @@ Since `20261215000000_security_hardening.sql`, privileges and triggers add rules
 - **books, UPDATE**: `authenticated` has column-level UPDATE on `title`, `description`, `author`, `seo_title`, `seo_description`, `seo_tags`, `is_published` only. The `books_guard_update` trigger also rejects changes to `id`, `owner_id`, `slug`, `status`, `error_log`, `original_pdf_url` and `created_at` by any role other than `postgres`, `service_role` or `supabase_admin`. `slug` is immutable after creation because it is the public URL of a published book.
 - **codex_manifests**: clients have SELECT only. Writes come from the parser (service role) and the `sync_books_to_manifest` trigger. A future editor must save manifests through a validated server-side path (RPC or edge function), not direct table writes.
 - **widgets**: `widgets_size_limits` check (`block_id` <= 200 chars, `type` <= 64 chars, `config` <= 16 KB as text). Added `NOT VALID`, so only new or updated rows are checked.
+- **profiles, UPDATE**: `authenticated` has column-level UPDATE on `full_name`, `organization_name`, `avatar_url` only; `profiles_guard_update` rejects changes to `id`, `plan_level`, `created_at` by untrusted roles and caps lengths (200 / 200 / 2048 chars). No client INSERT/DELETE; anon has no access.
 - **anon** has no INSERT/UPDATE/DELETE privileges on `books`, `codex_manifests` or `widgets`.
 
 ---

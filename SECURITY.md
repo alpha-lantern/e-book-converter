@@ -82,6 +82,10 @@ privileges are therefore the access control; the client code is not.
 - **`widgets`**: owners can write widgets for their own books only (checked on the
   parent book for both old and new rows); size limits apply. The reader must keep
   treating widget `config` as untrusted (render through typed components only).
+- **`profiles`**: owners read their own profile and may update only `full_name`,
+  `organization_name` and `avatar_url`. `plan_level` (feature access) and `id` are
+  writable by trusted roles only; profiles are created by the sign-up trigger, and
+  clients cannot insert or delete them.
 - **`parse_requests`**: no client access.
 - **Storage**: `raw_pdfs` is private, PDF only, 50 MB per file (the Supabase free
   tier's global upload cap); owners can upload, read and delete objects in their
