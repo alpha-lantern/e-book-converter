@@ -176,6 +176,8 @@ MANIFEST
 .venv
 env/
 venv/
+# also a venv symlink (worktrees)
+/venv
 ENV/
 env.bak/
 venv.bak/
@@ -197,7 +199,16 @@ dmypy.json
 # Private and client documents: this repo is PUBLIC.
 # Safety net: no PDF is committed except the synthetic ones the tests and gold set need.
 *.pdf
-!engine/gold/pdfs/*.pdf
+# Synthetic gold PDFs are allowlisted BY NAME (add new ones here when generate.py grows),
+# so a client PDF dropped into engine/gold/pdfs/ is still ignored.
+!engine/gold/pdfs/a_simple_prose.pdf
+!engine/gold/pdfs/b_two_column.pdf
+!engine/gold/pdfs/c_running_heads.pdf
+!engine/gold/pdfs/d_lists.pdf
+!engine/gold/pdfs/e_hyphenation.pdf
+!engine/gold/pdfs/f_bold_heading.pdf
+!engine/gold/pdfs/g_page_break.pdf
+!engine/gold/pdfs/h_image_caption.pdf
 !engine/tests/fixtures/*.pdf
 # Private gold documents (client / third-party PDFs and their expectations), scored locally only.
 engine/gold/private/*
