@@ -8,6 +8,7 @@ after every parser change in Phase 1, and for the later AI enhancer pass.
 ./dev score                      # readable table (markdown-compatible)
 ./dev score --json               # full machine-readable report
 ./dev score --doc b_two_column   # one document (repeatable)
+./dev score --no-private         # skip local private documents
 ```
 
 The command always exits 0. It produces a report and does not fail builds. Scoring code lives in
@@ -17,8 +18,9 @@ The command always exits 0. It produces a report and does not fail builds. Scori
 
 | Path | Purpose |
 |---|---|
-| `index.json` | Registry of every gold document: `id`, `kind` (`synthetic`/`real`), `pdf`, `expected` (path or `null`), `status`, `description`. |
-| `pdfs/` | Source PDFs. |
+| `index.json` | Registry of every committed gold document: `id`, `kind` (`synthetic`/`real`), `pdf`, `expected` (path or `null`), `status`, `description`. |
+| `pdfs/` | Committed source PDFs. Only PDFs that are safe to publish (today: the synthetic set). |
+| `private/` | Local-only client or third-party PDFs, auto-discovered by the scorer and never committed. See `private/README.md`. |
 | `expected/<id>.json` | Ground truth for labelled documents. |
 | `generate.py` | Deterministic generator that writes each synthetic PDF and its expected JSON from a single spec. |
 | `BASELINE.md` | Recorded baseline scores. |
@@ -124,8 +126,10 @@ are empty the score is 1.0; if only one side is empty the score is 0.0.
    - `heading_share>30%`
    - `raw_text_recall<98%`
 
-**Aggregate** is the unweighted mean over labelled documents. Typed metrics (headings, lists,
-images) average only over documents that contain that type.
+**Aggregate** is the unweighted mean over labelled committed documents. Typed metrics (headings,
+lists, images) average only over documents that contain that type. Private documents never change
+it; labelled private documents get a separate `MEAN (incl. private)` row
+(`aggregate_with_private` in `--json`).
 
 ## Gold documents
 
@@ -139,32 +143,24 @@ images) average only over documents that contain that type.
 | `f_bold_heading` | synthetic | labelled | bold body-size headings, a bold run-in `Tip:` paragraph, a 2-line h1 |
 | `g_page_break` | synthetic | labelled | a paragraph continuing across a page break |
 | `h_image_caption` | synthetic | labelled | embedded image followed by a caption |
-| `receta_test` | real | **awaiting human labelling** | Spanish vegan recipe page, printed to PDF (image-only, no text layer) |
-| `ebook_test` | real | **awaiting human labelling** | Spanish recipe e-book exported from Google Docs (emoji, bullets, numbered steps) |
 
-### Real PDFs
+Two private real-world samples are scored locally (see below); they are not listed here.
 
-The two real samples are listed in `index.json` with `"expected": null`. They are scored only on:
-- whether they convert without crashing,
-- block counts,
-- the sanity checks.
+### Private and real-world PDFs
 
-Their full expectations must be written by a human; do not guess them.
+This repository is public, so real-world PDFs whose redistribution rights are not cleared (client
+books, printed third-party pages) are **never committed**. Put them in `engine/gold/private/`:
 
-These PDFs are **not committed**. The root `.gitignore` ignores `ebook-test.pdf` and
-`receta-test.pdf` by name, in every directory, and `receta-test.pdf` is a printed third-party blog
-page. Before committing either file to a public repository, check redistribution rights. To score
-them locally, copy them in:
+- The whole folder is gitignored except its README, and the root `.gitignore` ignores every
+  `*.pdf` outside `engine/gold/pdfs/` and `engine/tests/fixtures/`.
+- `./dev score` discovers `private/*.pdf` automatically (`kind: "private"`, id = file stem).
+- Without expectations they are scored only on: whether they convert without crashing, block
+  counts, and the sanity checks. Their full expectations must be written by a human; do not
+  guess them.
+- To label one, write `private/expected/<stem>.json` in the format above. It is picked up
+  automatically and stays local too.
 
-```
-cp receta-test.pdf ebook-test.pdf engine/gold/pdfs/
-```
-
-A document whose PDF is absent is reported as `missing_pdf`, and the run continues.
-
-To label a real document:
-1. Write `expected/<id>.json` in the format above.
-2. Set `expected` and `status: "labelled"` in `index.json`.
+A committed document whose PDF is absent is reported as `missing_pdf`, and the run continues.
 
 ## Baseline caveat
 

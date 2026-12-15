@@ -181,7 +181,7 @@ def test_sanity_flags_line_per_block_and_missing_text():
 
 
 def test_expected_files_are_well_formed():
-    index = scoring.load_index(GOLD)
+    index = scoring.load_index(GOLD, include_private=False)
     allowed = {"h1", "h2", "h3", "h4", "h5", "h6", "p", "li", "image", "caption", "table", "code", "quote"}
     for entry in index:
         if not entry.get("expected"):
@@ -218,3 +218,91 @@ def test_runner_reports_crash_and_missing_pdf(tmp_path):
     outcomes = {d["id"]: d["outcome"] for d in report["documents"]}
     assert outcomes == {"gone": "missing_pdf", "boom": "crash"}
     assert scoring.main(["--gold-dir", str(tmp_path), "--json"]) == 0
+
+
+# ------------------------------------------------------------------ private documents
+
+def _gold_with_private(tmp_path, committed=(), private_pdfs=(), private_expected=()):
+    (tmp_path / "index.json").write_text(json.dumps({"documents": list(committed)}))
+    priv = tmp_path / "private"
+    priv.mkdir()
+    (priv / "README.md").write_text("not a pdf")
+    for name in private_pdfs:
+        (priv / name).write_bytes(b"%PDF-fake")
+    if private_expected:
+        (priv / "expected").mkdir()
+        for stem, blocks in private_expected:
+            (priv / "expected" / f"{stem}.json").write_text(json.dumps(
+                {"format_version": 1, "id": stem, "blocks": blocks}))
+    return tmp_path
+
+
+def test_committed_index_has_no_private_documents():
+    for entry in scoring.load_index(GOLD, include_private=False):
+        assert entry["kind"] != "private"
+        assert not entry["pdf"].startswith("private/")
+
+
+def test_discover_private_absent_folder(tmp_path):
+    (tmp_path / "index.json").write_text(json.dumps({"documents": []}))
+    assert scoring.discover_private(tmp_path) == []
+    assert scoring.load_index(tmp_path) == []
+
+
+def test_discover_private_with_and_without_expected(tmp_path):
+    gold = _gold_with_private(
+        tmp_path, private_pdfs=["zeta.pdf", "alpha.pdf"],
+        private_expected=[("alpha", [B("p", "hello world")])])
+    entries = scoring.discover_private(gold)
+    assert [e["id"] for e in entries] == ["alpha", "zeta"]  # sorted, README ignored
+    alpha, zeta = entries
+    assert alpha == {
+        "id": "alpha", "kind": "private", "pdf": "private/alpha.pdf",
+        "expected": "private/expected/alpha.json", "status": "labelled",
+        "description": alpha["description"],
+    }
+    assert zeta["expected"] is None and zeta["status"] == "awaiting human labelling"
+
+
+def test_load_index_appends_private_and_avoids_id_clash(tmp_path):
+    gold = _gold_with_private(
+        tmp_path, committed=[{"id": "dup", "kind": "synthetic", "pdf": "pdfs/dup.pdf",
+                              "expected": None, "status": "x"}],
+        private_pdfs=["dup.pdf", "mine.pdf"])
+    ids = [e["id"] for e in scoring.load_index(gold)]
+    assert ids == ["dup", "private/dup", "mine"]
+    assert [e["id"] for e in scoring.load_index(gold, include_private=False)] == ["dup"]
+
+
+def test_run_scores_private_docs_without_touching_committed_aggregate(tmp_path, monkeypatch):
+    committed = [{"id": "pub", "kind": "synthetic", "pdf": "pub.pdf",
+                  "expected": "pub.json", "status": "labelled"}]
+    gold = _gold_with_private(
+        tmp_path, committed=committed, private_pdfs=["lab.pdf", "raw.pdf"],
+        private_expected=[("lab", [B("p", "alpha beta gamma")])])
+    (gold / "pub.pdf").write_bytes(b"%PDF-fake")
+    (gold / "pub.json").write_text(json.dumps({"id": "pub", "blocks": [B("p", "one two three")]}))
+
+    outputs = {"pub": "one two three", "lab": "something else", "raw": "anything"}
+
+    def fake_convert(pdf):
+        return {"blocks": [{"type": "p", "content": outputs[Path(pdf).stem]}]}
+
+    monkeypatch.setattr(scoring, "_raw_text", lambda pdf: outputs[Path(pdf).stem])
+    report = scoring.run(gold, converter=fake_convert)
+    table = scoring.render_table(report)
+    no_priv = scoring.run(gold, converter=fake_convert, include_private=False)
+
+    by_id = {d["id"]: d for d in report["documents"]}
+    assert set(by_id) == {"pub", "lab", "raw"}
+    assert by_id["lab"]["kind"] == "private" and "metrics" in by_id["lab"]
+    assert by_id["raw"]["outcome"] == "converted" and "metrics" not in by_id["raw"]
+    # The committed mean ignores private docs, so the baseline is machine-independent.
+    assert report["aggregate"]["labelled_scored"] == 1
+    assert report["aggregate"]["text_f1"] == 1.0
+    assert report["aggregate_with_private"]["labelled_scored"] == 2
+    assert report["aggregate_with_private"]["text_f1"] < 1.0
+    assert "scored (private)" in table and "unlabelled (private)" in table
+    assert "MEAN (incl. private)" in table
+    assert [d["id"] for d in no_priv["documents"]] == ["pub"]
+    assert "aggregate_with_private" not in no_priv

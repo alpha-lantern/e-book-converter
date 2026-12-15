@@ -194,10 +194,19 @@ poetry.lock
 .dmypy.json
 dmypy.json
 
+# Private and client documents: this repo is PUBLIC.
+# Safety net: no PDF is committed except the synthetic ones the tests and gold set need.
+*.pdf
+!engine/gold/pdfs/*.pdf
+!engine/tests/fixtures/*.pdf
+# Private gold documents (client / third-party PDFs and their expectations), scored locally only.
+engine/gold/private/*
+!engine/gold/private/README.md
 # Locally parsed manifest previewed by `./dev reader` (may contain a client's book).
 reader/src/fixtures/local_manifest.json
 
-# Generated test artifacts
+# Generated test artifacts (the PDF names below must stay AFTER the `!engine/...` exceptions
+# above so they still win for local copies in engine/gold/pdfs/)
 scripts/*.pdf
 test.pdf
 book_export.zip

@@ -5,7 +5,7 @@ Compares parser output (or any other producer of ordered ``{"type", "text"}`` bl
 e.g. a future AI enhancer pass) against hand-specified ground truth in ``engine/gold``.
 See ``engine/gold/README.md`` for the ground-truth format and metric definitions.
 
-Run:  ./dev score [--json] [--doc ID ...]
+Run:  ./dev score [--json] [--doc ID ...] [--no-private]
   or  PYTHONPATH=engine python -m codex_engine.scoring [--json]
 """
 from __future__ import annotations
@@ -22,6 +22,9 @@ from pathlib import Path
 from typing import Any, Iterable, Optional
 
 GOLD_DIR = Path(__file__).resolve().parent.parent / "gold"
+# Local-only folder for client / third-party PDFs. Ignored by git as a whole (only its README is
+# committed); see engine/gold/private/README.md.
+PRIVATE_DIR = "private"
 
 HEADING_TYPES = ("h1", "h2", "h3", "h4", "h5", "h6")
 LIST_TYPES = ("li",)
@@ -311,8 +314,41 @@ def _raw_text(pdf_path: Path) -> str:
         return "\n".join(page.get_text("text") for page in doc)
 
 
-def load_index(gold_dir: Path = GOLD_DIR) -> list[dict]:
-    return json.loads((gold_dir / "index.json").read_text(encoding="utf-8"))["documents"]
+def discover_private(gold_dir: Path = GOLD_DIR) -> list[dict]:
+    """Index entries for every ``<gold_dir>/private/*.pdf`` (never committed).
+
+    Expectations are read from ``private/expected/<stem>.json`` when present; otherwise the
+    document is scored on sanity checks only, like an unlabelled committed document.
+    """
+    private = gold_dir / PRIVATE_DIR
+    if not private.is_dir():
+        return []
+    entries = []
+    for pdf in sorted(private.glob("*.pdf")):
+        expected = private / "expected" / f"{pdf.stem}.json"
+        has_expected = expected.is_file()
+        entries.append({
+            "id": pdf.stem,
+            "kind": "private",
+            "pdf": f"{PRIVATE_DIR}/{pdf.name}",
+            "expected": f"{PRIVATE_DIR}/expected/{pdf.stem}.json" if has_expected else None,
+            "status": "labelled" if has_expected else "awaiting human labelling",
+            "description": "Private local document (engine/gold/private/, not committed).",
+        })
+    return entries
+
+
+def load_index(gold_dir: Path = GOLD_DIR, include_private: bool = True) -> list[dict]:
+    """Committed ``index.json`` entries, plus auto-discovered private documents."""
+    entries = json.loads((gold_dir / "index.json").read_text(encoding="utf-8"))["documents"]
+    if include_private:
+        taken = {e["id"] for e in entries}
+        for entry in discover_private(gold_dir):
+            if entry["id"] in taken:  # never shadow a committed id
+                entry["id"] = f"{PRIVATE_DIR}/{entry['id']}"
+            taken.add(entry["id"])
+            entries.append(entry)
+    return entries
 
 
 def run_document(entry: dict, gold_dir: Path = GOLD_DIR, converter=None) -> dict:
@@ -377,12 +413,23 @@ def aggregate(results: list[dict]) -> dict:
     return agg
 
 
-def run(gold_dir: Path = GOLD_DIR, doc_ids: Optional[list[str]] = None, converter=None) -> dict:
-    entries = load_index(gold_dir)
+def run(gold_dir: Path = GOLD_DIR, doc_ids: Optional[list[str]] = None, converter=None,
+        include_private: bool = True) -> dict:
+    """Score the gold set.
+
+    ``aggregate`` covers committed documents only, so the recorded baseline does not depend on
+    which private files happen to be on this machine. When private documents with expectations
+    were scored, ``aggregate_with_private`` adds the mean over everything.
+    """
+    entries = load_index(gold_dir, include_private=include_private)
     if doc_ids:
         entries = [e for e in entries if e["id"] in doc_ids]
     results = [run_document(e, gold_dir, converter) for e in entries]
-    return {"documents": results, "aggregate": aggregate(results)}
+    committed = [r for r in results if r.get("kind") != "private"]
+    report: dict[str, Any] = {"documents": results, "aggregate": aggregate(committed)}
+    if any("metrics" in r for r in results if r.get("kind") == "private"):
+        report["aggregate_with_private"] = aggregate(results)
+    return report
 
 
 # --------------------------------------------------------------------------- reporting
@@ -400,18 +447,19 @@ def render_table(report: dict) -> str:
         s = r.get("sanity", {})
         out_blocks = s.get("blocks", "-")
         flags = ", ".join(s.get("flags", []))
+        suffix = " (private)" if r.get("kind") == "private" else ""
         if r["outcome"] != "converted":
-            rows.append([r["id"], r["outcome"], "-", "-", "-", "-", "-", "-", "-",
+            rows.append([r["id"], r["outcome"] + suffix, "-", "-", "-", "-", "-", "-", "-",
                          r.get("error", "")])
             continue
         if "metrics" not in r:
             extra = f"raw-text R {_f(s.get('raw_text_recall'))}; types {s.get('block_types')}"
-            rows.append([r["id"], "unlabelled", f"-/{out_blocks}", "-", "-", "-", "-", "-", "-",
+            rows.append([r["id"], "unlabelled" + suffix, f"-/{out_blocks}", "-", "-", "-", "-", "-", "-",
                          "; ".join(x for x in [flags, extra] if x)])
             continue
         m = r["metrics"]
         rows.append([
-            r["id"], "scored", f"{r['expected_blocks']}/{out_blocks}",
+            r["id"], "scored" + suffix, f"{r['expected_blocks']}/{out_blocks}",
             f"{_f(m['text']['f1'])} ({_f(m['text']['recall'])}/{_f(m['text']['precision'])})",
             f"{_f(m['segmentation']['f1'])} ({_f(m['segmentation']['precision'])}/{_f(m['segmentation']['recall'])})",
             (f"{_f(m['headings']['f1'])} ({_f(m['headings']['precision'])}/{_f(m['headings']['recall'])})"
@@ -420,14 +468,17 @@ def render_table(report: dict) -> str:
             _f(m["images"]["f1"]) if m["images"]["expected"] else "-",
             _f(m["order"]["score"]), flags,
         ])
-    a = report["aggregate"]
-    rows.append([
-        "MEAN (labelled)", f"{a['labelled_scored']} docs", "",
-        f"{_f(a['text_f1'])} ({_f(a['text_recall'])}/{_f(a['text_precision'])})",
-        f"{_f(a['segmentation_f1'])} ({_f(a['segmentation_precision'])}/{_f(a['segmentation_recall'])})",
-        _f(a["heading_f1"]), _f(a["list_f1"]), _f(a["image_f1"]), _f(a["order"]),
-        f"crashed {a['crashed']}, missing {a['missing_pdf']}",
-    ])
+    means = [("MEAN (labelled)", report["aggregate"])]
+    if "aggregate_with_private" in report:
+        means.append(("MEAN (incl. private)", report["aggregate_with_private"]))
+    for label, a in means:
+        rows.append([
+            label, f"{a['labelled_scored']} docs", "",
+            f"{_f(a['text_f1'])} ({_f(a['text_recall'])}/{_f(a['text_precision'])})",
+            f"{_f(a['segmentation_f1'])} ({_f(a['segmentation_precision'])}/{_f(a['segmentation_recall'])})",
+            _f(a["heading_f1"]), _f(a["list_f1"]), _f(a["image_f1"]), _f(a["order"]),
+            f"crashed {a['crashed']}, missing {a['missing_pdf']}",
+        ])
     lines = ["| " + " | ".join(hdr) + " |", "|" + "|".join("---" for _ in hdr) + "|"]
     lines += ["| " + " | ".join(str(c) for c in row) + " |" for row in rows]
     return "\n".join(lines)
@@ -438,8 +489,10 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--json", action="store_true", help="emit the full machine-readable report")
     ap.add_argument("--doc", action="append", metavar="ID", help="only score this document id (repeatable)")
     ap.add_argument("--gold-dir", type=Path, default=GOLD_DIR, help="gold set directory")
+    ap.add_argument("--no-private", action="store_true",
+                    help="skip documents auto-discovered in <gold-dir>/private/")
     args = ap.parse_args(argv)
-    report = run(args.gold_dir, args.doc)
+    report = run(args.gold_dir, args.doc, include_private=not args.no_private)
     if args.json:
         json.dump(report, sys.stdout, indent=2, ensure_ascii=False)
         sys.stdout.write("\n")
