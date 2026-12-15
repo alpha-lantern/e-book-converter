@@ -1,22 +1,15 @@
 # Project Codex Documentation
 
-Welcome to the technical documentation for **Project Codex**, the PDF-to-PWA conversion engine.
+Technical documentation for **Project Codex**, the PDF-to-web-book conversion engine. For an overview and quickstart, see the root [README](../README.md).
 
 ## Available Documentation
 
 ### Architecture & Database
-- **[Database Schema](./database_schema.md)**: Detailed reference for the PostgreSQL schema, including tables, relationships, RLS policies, and enums.
-- **[Codex Specification](./codex_specification.md)**: Technical reference for the semantic data structure and performance optimizations.
+- **[Database Schema](./database_schema.md)**: Reference for the PostgreSQL schema (tables, relationships, RLS policies, enums, triggers). The SQL in `supabase/migrations/` is the source of truth.
+- **[Codex Specification](./codex_specification.md)**: Overview of the Codex Manifest data structure. The generated JSON Schema at `reader/src/types/codex.schema.json` is authoritative.
 
 ### Workflow Guides
-- **[Python Engine Setup](./python_engine_setup.md)**: Instructions for setting up the Python development environment, managing dependencies, and running tests.
+- **[Python Engine Setup](./python_engine_setup.md)**: Setting up the Python parser environment, running tests and linting.
 
-*(Coming Soon)*
-- **Parser Logic**: Documentation for the Python-based semantic extraction engine.
-- **Renderer Specs**: Guide for the Frontend Renderer component.
-
-## Context Files
-For original planning documents and MVP requirements, please refer to the `context/` directory in the project root:
-- `MVP Architectural Blueprint`
-- `Preliminary MVP PRD`
-- `Supabase Setup Guide`
+## Archive
+Early planning documents, session notes and the old testing guide live in [`archive/`](./archive/README.md). They are historical and may not match the current code.

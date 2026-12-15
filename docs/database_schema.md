@@ -1,6 +1,8 @@
 # Project Codex Database Schema (MVP)
 
 ## Overview
+> The SQL in `supabase/migrations/` is the source of truth. This page is a summary and may lag behind it.
+
 This document details the PostgreSQL schema implemented for the Project Codex MVP. The database is hosted on Supabase and is designed to support the "PDF-to-Web-App" conversion workflow, managing user profiles, book projects, semantic JSON manifests, and interactive widgets.
 
 ## Entity-Relationship Diagram
@@ -33,7 +35,7 @@ erDiagram
     WIDGETS {
         uuid id PK
         uuid book_id FK
-        text type "youtube, calculator, etc"
+        text type "e.g. youtube"
         jsonb config
     }
 ```
@@ -83,7 +85,7 @@ Stores the "Single Source of Truth" for the book's content—a JSON structure ge
 - **Key Columns:**
   - `manifest_data`: The raw JSONB data used by the Renderer.
 - **Indexes:** 
-  - **GIN Index**: `jsonb_path_ops` on `manifest_data` for optimized block-level existence and path lookups (Fastest for `@>` operator).
+  - **GIN Indexes**: a default `jsonb_ops` GIN index (`idx_manifest_data`) and a `jsonb_path_ops` GIN index (`idx_manifest_data_path_ops`) on `manifest_data`. Both exist; the second is faster for `@>` containment queries.
   - `manifest_data->'meta'->>'title'` (Functional Index).
   - `manifest_data->'meta'->>'author'` (Functional Index).
 
@@ -93,8 +95,8 @@ A registry of interactive components added to specific blocks within a book.
 - **Foreign Key:** `book_id` (References `books.id`)
 - **Key Columns:**
   - `block_id`: The ID of the text/layout block where the widget is anchored.
-  - `type`: The widget identifier (e.g., `youtube_embed`).
-  - `config`: JSONB configuration (e.g., video URL, calculator parameters).
+  - `type`: The widget identifier (free text). The reader currently renders only a YouTube embed widget.
+  - `config`: JSONB configuration (e.g., video URL).
 
 ### 5. `analytics_logs`
 A lightweight logging table for tracking viewer engagement events.
@@ -118,7 +120,7 @@ Stores the original PDF files uploaded by authors.
   - **Constraint:** Files must be stored in a root folder matching the User ID (`{uid}/{filename}`).
 
 ### 2. `book_assets` (Public)
-Stores optimized assets (images, fonts) extracted or generated for the web view.
+Intended for optimized assets (images, fonts) for the web view. The parser does not extract images yet, so nothing writes to this bucket automatically today.
 - **Privacy:** Public (Files accessible via public URL).
 - **Security:**
   - **Write:** Authenticated users (Owners) only.
@@ -152,6 +154,9 @@ A PL/pgSQL function that automatically updates the `updated_at` column to `NOW()
 **Applied Triggers:**
 - `set_profiles_updated_at`: Before UPDATE on `profiles`.
 - `set_books_updated_at`: Before UPDATE on `books`.
+
+### `handle_new_user`
+A `SECURITY DEFINER` function bound to `on_auth_user_created` (AFTER INSERT on `auth.users`). It creates a `profiles` row for every new sign-up, copying `full_name` and `organization_name` from the user metadata and setting `plan_level` to `'free'`.
 
 ### `sync_books_to_manifest`
 A "Hybrid-Sync" trigger that automatically pushes changes from the `books` table into the corresponding `codex_manifests` JSON.

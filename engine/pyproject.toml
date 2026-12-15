@@ -2,6 +2,7 @@
 name = "codex-engine"
 version = "0.1.0"
 description = "Semantic PDF to Codex JSON parser"
+license = "AGPL-3.0-only"
 authors = [
     {name = "Alpha Lantern"}
 ]
