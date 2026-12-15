@@ -34,6 +34,12 @@ Line building (all thresholds are multiples of the font size, "em"):
    ~0.25-0.33 em, kerning and italic correction stay below ~0.1 em) and neither
    side already has whitespace, one space is appended to the *left* span.
 
+Invisible characters: zero-width format characters (U+200B, U+200C, U+200D, U+2060,
+U+FEFF) are dropped while span text is built (see ``_strip_zero_width``), except a
+ZWJ inside an emoji sequence and a ZWJ/ZWNJ between two letters of a non-Latin
+script, where they change how the text renders. Soft hyphens are kept (the
+structure stage handles them).
+
 The text layer and a future OCR layer feed the same builder: see
 ``_text_source_for_page`` (the single place where an OCR source would plug in).
 """
@@ -42,6 +48,7 @@ from __future__ import annotations
 import bisect
 import hashlib
 import io
+import itertools
 import re
 import unicodedata
 from dataclasses import dataclass, field
@@ -174,6 +181,52 @@ def _is_marker(text: str) -> bool:
     return 0 < len(t) <= 8 and bool(_MARKER_RE.match(t))
 
 
+# Zero-width format characters that some producers (notably Google Docs) leave in the
+# text layer: ZERO WIDTH SPACE, ZWNJ, ZWJ, WORD JOINER and BOM / ZERO WIDTH NO-BREAK SPACE.
+_ZWSP, _ZWNJ, _ZWJ, _WJ, _BOM = "\u200b", "\u200c", "\u200d", "\u2060", "\ufeff"
+_ZERO_WIDTH = frozenset((_ZWSP, _ZWNJ, _ZWJ, _WJ, _BOM))
+_EMOJI_MODIFIERS = frozenset(("\ufe0f", "\u20e3"))  # VS16 (emoji presentation), keycap
+
+
+def _is_emoji_part(c: str) -> bool:
+    """Emoji base, skin-tone modifier or presentation selector (good enough for ZWJ context)."""
+    if not c:
+        return False
+    if c in _EMOJI_MODIFIERS:
+        return True
+    return ord(c) >= 0x2000 and unicodedata.category(c) in ("So", "Sk")
+
+
+def _is_complex_letter(c: str) -> bool:
+    """A letter or mark of a script from U+0590 on (Hebrew, Arabic, Indic, ...), where
+    ZWJ/ZWNJ select joining or conjunct forms and so are part of the spelling."""
+    return bool(c) and ord(c) >= 0x0590 and unicodedata.category(c)[0] in ("L", "M")
+
+
+def _keep_zero_width(c: str, prev: str, nxt: str) -> bool:
+    if c == _ZWJ and _is_emoji_part(prev) and _is_emoji_part(nxt):
+        return True  # emoji ZWJ sequence, e.g. family or profession emoji
+    if c in (_ZWJ, _ZWNJ) and _is_complex_letter(prev) and _is_complex_letter(nxt):
+        return True
+    return False
+
+
+def _strip_zero_width(text: str, before: str = "", after: str = "") -> str:
+    """Drop zero-width format characters from ``text``; ``before``/``after`` are the
+    neighbouring characters outside ``text`` (context for the ZWJ/ZWNJ exceptions)."""
+    if not any(c in _ZERO_WIDTH for c in text):
+        return text
+    out: list[str] = []
+    for k, c in enumerate(text):
+        if c in _ZERO_WIDTH:
+            prev = out[-1] if out else before
+            nxt = next((d for d in text[k + 1:] if d not in _ZERO_WIDTH), after)
+            if not _keep_zero_width(c, prev, nxt):
+                continue
+        out.append(c)
+    return "".join(out)
+
+
 def _has_rtl(text: str) -> bool:
     return any(unicodedata.bidirectional(c) in ("R", "AL") for c in text)
 
@@ -190,10 +243,14 @@ def _frags_from_rawdict(raw: dict, order_start: int = 0) -> list[_Frag]:
             horizontal = dx > 0.99 and abs(dy) < 0.01
             pieces: list[list[_Run]] = [[]]
             last_ink_x1: Optional[float] = None
-            for span in rline.get("spans", []):
-                chars = span.get("chars")
-                if chars is None:  # "dict" output (no chars): one char-less run per span
-                    chars = [{"c": span.get("text", ""), "bbox": span["bbox"], "origin": span["origin"]}]
+            rspans = rline.get("spans", [])
+            span_chars = [span.get("chars") if span.get("chars") is not None
+                          # "dict" output (no chars): one char-less run per span
+                          else [{"c": span.get("text", ""), "bbox": span["bbox"], "origin": span["origin"]}]
+                          for span in rspans]
+            prev_c = ""  # last kept character of this line (context for zero-width chars)
+            for si, span in enumerate(rspans):
+                chars = span_chars[si]
                 size = float(span.get("size") or 0.0) or 1.0
                 font = span.get("font", "") or ""
                 flags = int(span.get("flags", 0) or 0)
@@ -202,10 +259,15 @@ def _frags_from_rawdict(raw: dict, order_start: int = 0) -> list[_Frag]:
                              italic=_is_italic(font, flags), color=span.get("color"))
                 sy0, sy1 = span["bbox"][1], span["bbox"][3]
                 current: Optional[_Run] = None
-                for ch in chars:
+                for k, ch in enumerate(chars):
                     c = ch.get("c", "")
+                    if c and any(z in _ZERO_WIDTH for z in c):
+                        rest = itertools.chain(chars[k + 1:], *span_chars[si + 1:])
+                        nxt = next((d for x in rest for d in x.get("c", "") if d not in _ZERO_WIDTH), "")
+                        c = _strip_zero_width(c, prev_c[-1:], nxt)
                     if not c:
                         continue
+                    prev_c = c
                     cx0, cx1 = ch["bbox"][0], ch["bbox"][2]
                     ink = not c.isspace()
                     if (ink and horizontal and last_ink_x1 is not None

@@ -234,3 +234,66 @@ def test_synthetic_bold_from_render_mode():
 def test_ocr_hook_is_not_wired():
     with pytest.raises(NotImplementedError):
         extract._lines_from_ocr(None)
+
+
+# --------------------------------------------------------------------------- zero-width characters
+
+def _rawdict_line(texts, size=11.0, x=50.0, y=100.0, char_w=5.0, zero_w=0.0):
+    """A minimal PyMuPDF rawdict with one line; one span per string in ``texts``.
+    Zero-width characters get a zero-width bbox, like in real PDFs."""
+    spans = []
+    for text in texts:
+        chars = []
+        for c in text:
+            w = zero_w if c in extract._ZERO_WIDTH else char_w
+            chars.append({"c": c, "bbox": (x, y - size, x + w, y), "origin": (x, y)})
+            x += w
+        spans.append({"size": size, "font": "Helvetica", "flags": 0, "char_flags": 16,
+                      "color": 0, "bbox": (chars[0]["bbox"][0], y - size, x, y), "chars": chars})
+    return {"blocks": [{"type": 0, "lines": [{"dir": (1.0, 0.0), "spans": spans}]}]}
+
+
+def _line_texts(raw):
+    return [ln.text for ln in extract._build_lines(extract._frags_from_rawdict(raw), 0)]
+
+
+def test_zero_width_characters_are_stripped():
+    raw = _rawdict_line(["﻿House​hold ⁠chores‌ and‍ lists​"])
+    assert _line_texts(raw) == ["Household chores and lists"]
+
+
+def test_zero_width_only_span_leaves_no_text():
+    raw = _rawdict_line(["Tidy", "​​", " room"])
+    assert _line_texts(raw) == ["Tidy room"]
+
+
+def test_soft_hyphen_is_kept():
+    raw = _rawdict_line(["house­hold"])
+    assert _line_texts(raw) == ["house­hold"]
+
+
+@pytest.mark.parametrize("text", [
+    "\U0001F468‍\U0001F469‍\U0001F467",          # family: man, woman, girl
+    "\U0001F469\U0001F3FD‍\U0001F4BB",                  # woman technologist, skin tone
+    "❤️‍\U0001F525",                          # heart on fire (VS16 before ZWJ)
+    "\U0001F3F3️‍\U0001F308",                      # rainbow flag
+])
+def test_zwj_inside_emoji_sequence_is_kept(text):
+    raw = _rawdict_line([f"Chores {text} done"])
+    assert _line_texts(raw) == [f"Chores {text} done"]
+
+
+def test_zwj_between_emoji_spans_is_kept():
+    raw = _rawdict_line(["\U0001F468", "‍\U0001F469 home"])
+    assert _line_texts(raw)[0].replace(" ", "") == "\U0001F468‍\U0001F469home"
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("می‌خواهم", "می‌خواهم"),  # Persian ZWNJ
+    ("क्‍ष", "क्‍ष"),                                                  # Devanagari ZWJ
+    ("a‍b", "ab"),                                                                                        # Latin: dropped
+    ("\U0001F468‍", "\U0001F468"),                                                                        # dangling ZWJ
+    ("x‍\U0001F469", "x\U0001F469"),                                                                      # not emoji on the left
+])
+def test_strip_zero_width_context(text, expected):
+    assert extract._strip_zero_width(text) == expected
