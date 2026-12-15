@@ -19,7 +19,6 @@ The root container for a document.
 | `meta` | `CodexMeta` | Document metadata (title, author, etc). |
 | `blocks` | `List[CodexBlock]` | Ordered sequence of content blocks. |
 | `assets` | `Dict` | Mapping of asset names to their optimized URLs or identifiers. |
-| `block_map` | `Dict[UUID, CodexBlock]` | Computed mapping of block IDs for O(1) lookups (also included in serialized JSON). |
 
 ### `CodexMeta`
 The document-level metadata container.
@@ -81,7 +80,7 @@ To handle large PDF files without memory exhaustion, the engine uses a **generat
 ## 4. Performance Optimizations
 
 ### O(1) Block Lookups
-The `CodexManifest` includes a `block_map` property (implemented via Pydantic `@computed_field`) for O(1) lookup of a block by its UUID. Note that it is rebuilt on every access (not cached) and is emitted into the serialized JSON alongside `blocks`.
+The `CodexManifest` exposes a runtime-only `block_map` property: a read-only mapping for O(1) lookup of a block by its UUID. It is backed by a private, self-healing id→index cache (rebuilt once if `blocks` changed) and is **not** part of the serialized JSON or the JSON Schema.
 
 ### Typed Styles
 Styles are enforced via the `CodexStyle` model rather than arbitrary dictionaries, so validation happens at the parser level and every style key is known in advance.
