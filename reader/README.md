@@ -10,7 +10,7 @@ From the repo root, the easiest path is:
 
 ```bash
 ./dev parse path/to/book.pdf manifest.json   # produce a manifest
-./dev reader                                  # copies ./manifest.json into the fixture and starts the dev server
+./dev reader                                  # copies ./manifest.json to src/fixtures/local_manifest.json (gitignored) and starts the dev server
 ```
 
 Or directly in this folder:
@@ -29,7 +29,7 @@ npm run dev                      # http://localhost:4321
 
 ## Where the manifest comes from
 
-- **`/` (index)**: rendered at build time from `PUBLIC_MANIFEST_URL` if set, otherwise from `src/fixtures/mock_manifest.json`.
+- **`/` (index)**: rendered at build time from `PUBLIC_MANIFEST_URL` if set, otherwise from the bundled manifest: `src/fixtures/local_manifest.json` when it exists, else `src/fixtures/mock_manifest.json` (see `src/utils/bundledManifest.ts`). The preview page uses the same bundled manifest as its initial content.
 - **`/preview?book_id=<uuid>`**: fetches the manifest at runtime from the `codex_manifests` table through Supabase's REST API, using `PUBLIC_SUPABASE_URL` and `PUBLIC_SUPABASE_ANON_KEY`. With the anon key, Row Level Security only exposes manifests of published books.
 
 Set these in a local `.env` file inside `reader/` (Astro only exposes `PUBLIC_*` variables to the client). Never put a service-role key here.
@@ -45,10 +45,14 @@ src/
 ├── stores/         nanostores state (codexStore.ts)
 ├── types/          TypeScript types for the manifest
 ├── utils/          manifest loading/validation, style helpers
-└── fixtures/       mock_manifest.json used for local development
+└── fixtures/       mock_manifest.json (committed, synthetic) and local_manifest.json (gitignored, your own book)
 ```
 
 The manifest types are derived from the Python Pydantic models. The generated JSON Schema at `src/types/codex.schema.json` is the authoritative description of the format; run `python scripts/gen_types.py` from the repo root to regenerate the types (`--check` verifies they are in sync).
+
+### Fixtures and private content
+
+This repo is public. `src/fixtures/mock_manifest.json` is a synthetic sample generated from `engine/gold/pdfs/a_simple_prose.pdf` by `scripts/make_reader_fixture.py`; never replace it with a real book. To preview your own PDF, run `./dev parse book.pdf` then `./dev reader`, or write the manifest to `src/fixtures/local_manifest.json` yourself. That file is gitignored and takes precedence over the mock when present; delete it to go back to the sample.
 
 ## Exporting as a PWA
 

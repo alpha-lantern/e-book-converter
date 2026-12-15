@@ -58,7 +58,8 @@ Everything goes through the `./dev` CLI at the repo root. It creates a `venv/` a
 # 1. Parse a PDF into a manifest (defaults to ./manifest.json)
 ./dev parse path/to/book.pdf manifest.json
 
-# 2. Read it locally: copies ./manifest.json into the reader fixture and starts Astro on http://localhost:4321
+# 2. Read it locally: copies ./manifest.json to the gitignored reader/src/fixtures/local_manifest.json
+#    and starts Astro on http://localhost:4321 (without a manifest it shows a synthetic sample book)
 ./dev reader
 
 # 3. Package the reader as an offline PWA zip (book_export.zip in the repo root)
@@ -87,7 +88,15 @@ PYTHONPATH=engine python -m pytest engine/tests -q
 Notes:
 
 - The reader is installed with `npm install --legacy-peer-deps` because Astro 6 is newer than `@vite-pwa/astro`'s declared peer range. `./dev` handles this for you.
-- Export limitation: the export currently builds the reader with the manifest baked in at build time (`reader/src/fixtures/mock_manifest.json`, which `./dev reader` refreshes from `./manifest.json`). The `data/book.json` file the export step adds to the zip is not read by the reader yet, so run `./dev reader` (or copy your manifest into the fixture) before exporting.
+- Export limitation: the export currently builds the reader with the manifest baked in at build time (`reader/src/fixtures/local_manifest.json` if present, which `./dev reader` refreshes from `./manifest.json`; otherwise the synthetic `mock_manifest.json`). The `data/book.json` file the export step adds to the zip is not read by the reader yet, so run `./dev reader` (or copy your manifest to `reader/src/fixtures/local_manifest.json`) before exporting.
+
+## Private and client documents
+
+This repository is public. Client books, third-party pages and any PDF you do not have the right to publish must never be committed:
+
+- Put PDFs you want to score in `engine/gold/private/`. The folder is gitignored (only its README is committed) and `./dev score` picks the files up automatically; see `engine/gold/private/README.md`.
+- `./dev parse` writes `./manifest.json` and `./dev reader` copies it to `reader/src/fixtures/local_manifest.json`; both are gitignored. The committed `reader/src/fixtures/mock_manifest.json` is synthetic (regenerate it with `scripts/make_reader_fixture.py`) and must never be replaced with a real book.
+- As a safety net, `.gitignore` ignores every `*.pdf` except the synthetic ones in `engine/gold/pdfs/` and `engine/tests/fixtures/`. Do not force-add (`git add -f`) a PDF or manifest of real content.
 
 ## Self-hosting
 
