@@ -1,0 +1,46 @@
+{
+  "format_version": 1,
+  "id": "ho12_justified_columns",
+  "pdf": "pdfs/ho12_justified_columns.pdf",
+  "source": "synthetic holdout (engine/gold/holdout/generate.py)",
+  "description": "Two justified columns (words positioned individually, no space glyphs) where a paragraph continues from the bottom of column 1 to the top of column 2.",
+  "notes": "Justified lines are drawn word by word without space characters, so word gaps vary in width. The paragraph crossing the column break is ONE block (see 'split_across_columns'). Any line-final soft hyphen would be joined and is then listed in 'hyphenated_breaks'.",
+  "pages": 1,
+  "blocks": [
+    {
+      "type": "h1",
+      "text": "Notes From the Allotment"
+    },
+    {
+      "type": "p",
+      "text": "Our allotment is a narrow strip of land at the edge of town, shared by three households who met in a queue at the garden centre. Nobody owns the tools, the shed or the compost heap; everything is borrowed, returned and occasionally argued about."
+    },
+    {
+      "type": "p",
+      "text": "The first season was chaotic. Seeds were sown twice in the same row, the courgettes were never picked in time, and the water butt ran dry in the only hot week of the summer. Still, by September there were more beans than any of us could eat."
+    },
+    {
+      "type": "p",
+      "text": "Over the winter we talked about what had gone wrong. Most of the trouble came from not knowing what the others had already done. One family would weed a bed on Saturday morning and another would arrive in the afternoon to weed it again, while the potatoes at the far end went unwatered for a fortnight."
+    },
+    {
+      "type": "p",
+      "text": "We also learned that enthusiasm is seasonal. Everyone turns up in April, when the soil smells of rain and the seed packets are full of promise; far fewer appear in late July, when the work is mostly watering, picking and keeping the paths clear of nettles."
+    },
+    {
+      "type": "p",
+      "text": "In the second season we started a notebook that lives in the shed. Whoever visits writes the date, what they did and what they noticed: slugs on the lettuce, a broken cane, the first ripe strawberries. Reading back through it in winter turned out to be the best way to plan the next year, because it showed which jobs really needed doing every week and which could safely wait for a free afternoon at the end of the month."
+    },
+    {
+      "type": "p",
+      "text": "We also agreed a simple rule for harvesting: pick what is ready, leave a note, and share the surplus with whoever is next on the list. The rule removed a surprising amount of tension, since nobody had to guess whether the tomatoes were spoken for."
+    },
+    {
+      "type": "p",
+      "text": "This year the plan is modest. Fewer crops, better soil, and a bench by the gate where we can sit when the work is done."
+    }
+  ],
+  "split_across_columns": [
+    5
+  ]
+}

@@ -1,0 +1,47 @@
+{
+  "format_version": 1,
+  "id": "ho11_image_grid",
+  "pdf": "pdfs/ho11_image_grid.pdf",
+  "source": "synthetic holdout (engine/gold/holdout/generate.py)",
+  "description": "An image grid (two images side by side, each with a caption below) between two paragraphs, and a second page holding only a full-width image and its caption.",
+  "notes": "Reading order for the grid: left image, left caption, right image, right caption. The two captions sit on the same baselines and must stay separate 'caption' blocks. Page 2 has no body text: one 'image' then one 'caption'.",
+  "pages": 2,
+  "blocks": [
+    {
+      "type": "h1",
+      "text": "Before and After"
+    },
+    {
+      "type": "p",
+      "text": "We photographed the hallway cupboard before and after a single afternoon of sorting. The difference came mostly from removing things, not from buying new storage."
+    },
+    {
+      "type": "image",
+      "text": ""
+    },
+    {
+      "type": "caption",
+      "text": "Figure 1. The hallway cupboard before sorting, with shoes on every shelf."
+    },
+    {
+      "type": "image",
+      "text": ""
+    },
+    {
+      "type": "caption",
+      "text": "Figure 2. The same cupboard after one afternoon of sorting."
+    },
+    {
+      "type": "p",
+      "text": "The shoes now live on a low rack by the door, and the top shelf holds only the things we use every week: umbrellas, bags and the dog's lead."
+    },
+    {
+      "type": "image",
+      "text": ""
+    },
+    {
+      "type": "caption",
+      "text": "Figure 3. The finished pantry, with every label facing outward."
+    }
+  ]
+}

@@ -1,0 +1,64 @@
+{
+  "format_version": 1,
+  "id": "ho01_spanish_prose",
+  "pdf": "pdfs/ho01_spanish_prose.pdf",
+  "source": "synthetic holdout (engine/gold/holdout/generate.py)",
+  "description": "Spanish prose (Times) with accents, ñ, ¿¡, Spanish words hyphenated across line breaks, and h1/h2 headings.",
+  "notes": "Line-final hyphens are soft and must be joined (listed in 'hyphenated_breaks'); 'calidad-precio' is a real compound and keeps its hyphen. Accents, ñ and the opening marks ¿ ¡ are part of the words they precede.",
+  "pages": 2,
+  "blocks": [
+    {
+      "type": "h1",
+      "text": "Cómo organizar la semana sin agobios"
+    },
+    {
+      "type": "p",
+      "text": "Organizar una casa no consiste en hacerlo todo, sino en decidir qué es importante esta semana y qué puede esperar. Cuando las tareas viven solo en la cabeza de una persona, el cansancio aparece mucho antes de que termine el lunes."
+    },
+    {
+      "type": "h2",
+      "text": "¿Por qué planificar?"
+    },
+    {
+      "type": "p",
+      "text": "¿Cuántas veces hemos llegado al viernes con la sensación de no haber avanzado? Una planificación sencilla, escrita en un papel o en una aplicación compartida, reduce esa sensación porque hace visibles las responsabilidades de cada miembro de la familia."
+    },
+    {
+      "type": "p",
+      "text": "¡No hace falta un sistema perfecto! Basta con reservar quince minutos el domingo por la tarde, revisar el calendario de la semana y anotar las citas médicas, los cumpleaños y las reuniones del colegio."
+    },
+    {
+      "type": "h2",
+      "text": "La compra y la despensa"
+    },
+    {
+      "type": "p",
+      "text": "Antes de ir al mercado conviene revisar la despensa y el frigorífico. Una lista organizada por secciones, como frutería, panadería y limpieza, evita recorrer los pasillos dos veces, ahorra dinero a final de mes y mejora la relación calidad-precio de cada compra."
+    },
+    {
+      "type": "p",
+      "text": "En muchas casas el año se divide en temporadas: en otoño se preparan conservas de tomate y en diciembre se compran con antelación los ingredientes del turrón. Pequeñas decisiones como estas hacen que la cocina funcione con menos prisas."
+    },
+    {
+      "type": "h2",
+      "text": "Pequeños hábitos que ayudan"
+    },
+    {
+      "type": "p",
+      "text": "Dejar la ropa del día siguiente preparada, vaciar el lavavajillas por la mañana o apuntar enseguida lo que se acaba son gestos mínimos. Sin embargo, repetidos cada día, liberan tiempo y atención para lo que de verdad importa."
+    },
+    {
+      "type": "p",
+      "text": "Los niños también pueden participar: regar las plantas del balcón, poner la mesa o clasificar el reciclaje son tareas adecuadas para su edad. Lo importante es que nadie sienta que carga en solitario con el peso de la casa, ni siquiera durante las semanas más complicadas del año."
+    }
+  ],
+  "hyphenated_breaks": [
+    "mi-nutos",
+    "cole-gio.",
+    "frigo-rífico.",
+    "pre-paran",
+    "antela-ción",
+    "míni-mos.",
+    "compli-cadas"
+  ]
+}
