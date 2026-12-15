@@ -1,0 +1,62 @@
+{
+  "format_version": 1,
+  "id": "ho10_title_page",
+  "pdf": "pdfs/ho10_title_page.pdf",
+  "source": "synthetic holdout (engine/gold/holdout/generate.py)",
+  "description": "Title page (centred 30pt title, italic subtitle, author) followed by two content pages with running headers alternating left/right and 'Page N of M' footers.",
+  "notes": "Title page: title h1, subtitle p, author p. Running headers ('The Quiet Ledger' on the left-hand page 2, 'Beginnings' right-aligned on page 3) and the 'Page N of M' footers are furniture and are not expected, even though 'Beginnings' is also the h2 text. Furniture is written first in the content stream. One paragraph continues from page 2 to page 3 and is one block.",
+  "pages": 3,
+  "blocks": [
+    {
+      "type": "h1",
+      "text": "The Quiet Ledger"
+    },
+    {
+      "type": "p",
+      "text": "Notes on keeping a home in order"
+    },
+    {
+      "type": "p",
+      "text": "Marta Ilves"
+    },
+    {
+      "type": "h2",
+      "text": "Beginnings"
+    },
+    {
+      "type": "p",
+      "text": "Every household keeps a ledger of some kind, even if it is never written down. It records who remembered the birthday, who noticed the leaking tap and who stayed up to finish the school costume the night before the play."
+    },
+    {
+      "type": "p",
+      "text": "This book is about making that ledger visible without turning it into a scoreboard. The aim is not to count every minute spent on chores, but to notice the work that tends to disappear and to share it on purpose rather than by accident."
+    },
+    {
+      "type": "p",
+      "text": "The chapters that follow are short and can be read in any order. Each one ends with a small exercise that takes less than a quarter of an hour, because advice that needs a free weekend is advice that rarely gets used in a busy home."
+    },
+    {
+      "type": "p",
+      "text": "Some of the ideas will not suit your household, and that is fine. Take what helps, leave the rest, and come back to a chapter when your circumstances change, as they always do when children grow, jobs move or parents need more care."
+    },
+    {
+      "type": "p",
+      "text": "Above all, be patient with the people you live with and with yourself. A quiet ledger is built slowly, one honest conversation at a time."
+    },
+    {
+      "type": "p",
+      "text": "The first exercise is simple. For one ordinary week, keep a notebook in the kitchen and write down every task that keeps the home running, however small, together with the name of whoever did it. Do not judge or compare yet; only collect."
+    },
+    {
+      "type": "p",
+      "text": "At the end of the week, read the list aloud together. Most households are surprised by its length, and many discover that one person has been carrying a whole category of work alone for years: the appointments, the presents, the forms from school, the quiet reminders that keep everyone else on time. Naming that category is the beginning of sharing it, and it rarely needs more than a calm evening and a pot of tea."
+    },
+    {
+      "type": "p",
+      "text": "The next chapter turns the list into a plan. For now, simply notice how it feels to see the work written down, and keep the notebook somewhere you can find it again."
+    }
+  ],
+  "split_across_pages": [
+    10
+  ]
+}

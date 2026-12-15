@@ -5,7 +5,7 @@ Compares parser output (or any other producer of ordered ``{"type", "text"}`` bl
 e.g. a future AI enhancer pass) against hand-specified ground truth in ``engine/gold``.
 See ``engine/gold/README.md`` for the ground-truth format and metric definitions.
 
-Run:  ./dev score [--json] [--doc ID ...] [--no-private]
+Run:  ./dev score [--json] [--doc ID ...] [--no-private] [--set {gold,holdout}]
   or  PYTHONPATH=engine python -m codex_engine.scoring [--json]
 """
 from __future__ import annotations
@@ -25,6 +25,10 @@ GOLD_DIR = Path(__file__).resolve().parent.parent / "gold"
 # Local-only folder for client / third-party PDFs. Ignored by git as a whole (only its README is
 # committed); see engine/gold/private/README.md.
 PRIVATE_DIR = "private"
+# Document sets. "gold" is the gold set itself; "holdout" is a harder set in <gold>/holdout/
+# that parser authors do not tune against (scored by the orchestrator at phase end).
+SETS = ("gold", "holdout")
+HOLDOUT_SUBDIR = "holdout"
 
 HEADING_TYPES = ("h1", "h2", "h3", "h4", "h5", "h6")
 LIST_TYPES = ("li",)
@@ -413,14 +417,24 @@ def aggregate(results: list[dict]) -> dict:
     return agg
 
 
+def set_dir(gold_dir: Path = GOLD_DIR, doc_set: str = "gold") -> Path:
+    """Directory holding ``index.json`` for ``doc_set`` (the holdout set lives in a subfolder)."""
+    if doc_set not in SETS:
+        raise ValueError(f"unknown document set {doc_set!r}; expected one of {SETS}")
+    return gold_dir / HOLDOUT_SUBDIR if doc_set == "holdout" else gold_dir
+
+
 def run(gold_dir: Path = GOLD_DIR, doc_ids: Optional[list[str]] = None, converter=None,
-        include_private: bool = True) -> dict:
-    """Score the gold set.
+        include_private: bool = True, doc_set: str = "gold") -> dict:
+    """Score the gold set, or the holdout set with ``doc_set="holdout"``.
 
     ``aggregate`` covers committed documents only, so the recorded baseline does not depend on
     which private files happen to be on this machine. When private documents with expectations
-    were scored, ``aggregate_with_private`` adds the mean over everything.
+    were scored, ``aggregate_with_private`` adds the mean over everything. Private documents are
+    discovered for the gold set only.
     """
+    gold_dir = set_dir(gold_dir, doc_set)
+    include_private = include_private and doc_set == "gold"
     entries = load_index(gold_dir, include_private=include_private)
     if doc_ids:
         entries = [e for e in entries if e["id"] in doc_ids]
@@ -485,7 +499,7 @@ def render_table(report: dict) -> str:
 
 
 def main(argv: Optional[list[str]] = None) -> int:
-    ap = argparse.ArgumentParser(prog="score", description="Score the parser against the gold set.")
+    ap = argparse.ArgumentParser(prog="score", description="Score the parser against the gold (or holdout) set.")
     ap.add_argument("--json", action="store_true", help="emit the full machine-readable report")
     ap.add_argument("--doc", action="append", metavar="ID", help="only score this document id (repeatable)")
     ap.add_argument("--gold-dir", type=Path, default=GOLD_DIR, help="gold set directory")
@@ -493,19 +507,26 @@ def main(argv: Optional[list[str]] = None) -> int:
                     help="skip documents auto-discovered in <gold-dir>/private/")
     ap.add_argument("--pipeline", choices=["v1", "v2"], default=None,
                     help="parser pipeline to score (default: $CODEX_PIPELINE or v1)")
+    ap.add_argument("--set", dest="doc_set", choices=SETS, default="gold",
+                    help="document set: gold (default) or holdout (<gold-dir>/holdout; no private docs)")
     args = ap.parse_args(argv)
     converter = None
     if args.pipeline:
         from functools import partial
         from .main import convert
         converter = partial(convert, pipeline=args.pipeline)
-    report = run(args.gold_dir, args.doc, converter=converter, include_private=not args.no_private)
+    report = run(args.gold_dir, args.doc, converter=converter, include_private=not args.no_private,
+                 doc_set=args.doc_set)
     report["pipeline"] = args.pipeline or __import__("codex_engine.main", fromlist=["default_pipeline"]).default_pipeline()
+    if args.doc_set != "gold":
+        report["set"] = args.doc_set
     if args.json:
         json.dump(report, sys.stdout, indent=2, ensure_ascii=False)
         sys.stdout.write("\n")
     else:
         print(f"pipeline: {report['pipeline']}")
+        if args.doc_set != "gold":
+            print(f"set: {args.doc_set}")
         print(render_table(report))
         print("\nLegend: text = word-multiset F1 (recall/precision); seg = block-boundary F1 "
               "(precision/recall); head = heading F1 with level (precision/recall); order = share "

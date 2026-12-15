@@ -1,0 +1,39 @@
+{
+  "format_version": 1,
+  "id": "ho07_drop_cap",
+  "pdf": "pdfs/ho07_drop_cap.pdf",
+  "source": "synthetic holdout (engine/gold/holdout/generate.py)",
+  "description": "Two chapters (Times, A5), each starting with a 44pt drop cap spanning three indented body lines.",
+  "notes": "Convention: the drop cap letter is joined to the rest of its first word with no space ('T' + 'he spare room' -> 'The spare room'); the paragraph is one 'p' block. The drop cap is not a heading and not a separate block.",
+  "pages": 2,
+  "blocks": [
+    {
+      "type": "h1",
+      "text": "The Spare Room"
+    },
+    {
+      "type": "p",
+      "text": "The spare room had been many things over the years: a study, a nursery, a place for drying laundry in winter and, for one long summer, a workshop where a bicycle was slowly rebuilt from parts collected at weekend markets. By the time Ana moved in, it was mostly boxes."
+    },
+    {
+      "type": "p",
+      "text": "She sorted them one evening at a time. Paperwork went into a single folder, books onto the shelf by the window, and everything else into three piles labelled keep, give and unsure."
+    },
+    {
+      "type": "p",
+      "text": "The unsure pile was the largest, and it stayed in the corner for almost a month before she admitted that nobody would miss any of it."
+    },
+    {
+      "type": "h1",
+      "text": "The Long Winter"
+    },
+    {
+      "type": "p",
+      "text": "Winter arrived early that year. The first frost came in October, and by November the household had settled into a rhythm of short days, long evenings and soup on the stove most nights of the week."
+    },
+    {
+      "type": "p",
+      "text": "Firewood was ordered twice, the draught excluders came out of the cupboard, and the thermostat became the subject of a polite but persistent negotiation."
+    }
+  ]
+}

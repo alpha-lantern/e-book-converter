@@ -1,0 +1,107 @@
+{
+  "format_version": 1,
+  "id": "ho03_newsletter",
+  "pdf": "pdfs/ho03_newsletter.pdf",
+  "source": "synthetic holdout (engine/gold/holdout/generate.py)",
+  "description": "Three-column newsletter page (Letter): full-width masthead, three columns, a full-width image band with caption in the middle, three more columns below.",
+  "notes": "Reading order: masthead (h1 + tagline p), then the upper band column 1 -> 2 -> 3, then the image and its caption, then the lower band column 1 -> 2 -> 3. Paragraphs that continue into the next column are one block. The masthead is written LAST in the content stream, so stream order is not reading order. The footer 'Maple Court Residents' Association · Page 1' is furniture and is not expected.",
+  "pages": 1,
+  "blocks": [
+    {
+      "type": "h1",
+      "text": "The Maple Court Bulletin"
+    },
+    {
+      "type": "p",
+      "text": "News and notes for the residents of Maple Court"
+    },
+    {
+      "type": "h2",
+      "text": "Courtyard Garden Opens in May"
+    },
+    {
+      "type": "p",
+      "text": "After two winters of planning, the shared garden in the inner courtyard will open on the first Saturday of May. Twelve raised beds have been built from reclaimed timber, and each household that signed up last autumn will receive a key to the tool shed."
+    },
+    {
+      "type": "p",
+      "text": "Beds are allocated for one season at a time. If you would rather share a bed with a neighbour, let the garden group know before the end of April so that the plan for the watering rota can take both households into account."
+    },
+    {
+      "type": "p",
+      "text": "A tap has been fitted next to the bike racks, and a rain barrel collects water from the roof of the shed. Please close the tap after use, because the pipe runs through the basement storage rooms."
+    },
+    {
+      "type": "h2",
+      "text": "New Recycling Schedule"
+    },
+    {
+      "type": "p",
+      "text": "From the first of April the paper and cardboard collection moves from Tuesday to Thursday morning. Glass is still collected every second Monday, and the bins will be placed by the side gate on the evening before."
+    },
+    {
+      "type": "p",
+      "text": "Flattened boxes take up much less space. Large cardboard from deliveries can also be left in the marked cage in the basement, which the caretaker empties once a week."
+    },
+    {
+      "type": "h2",
+      "text": "Lost and Found"
+    },
+    {
+      "type": "p",
+      "text": "A child's blue scooter, a set of three keys on a red ring and a folding umbrella with a wooden handle have been handed in since January. They are kept in the cupboard next to the caretaker's office."
+    },
+    {
+      "type": "p",
+      "text": "Anything not collected by the end of June will be donated to the charity shop on the high street, apart from keys, which are kept for a full year."
+    },
+    {
+      "type": "p",
+      "text": "If you lose something in the building, a short note on the board by the lifts is usually the fastest way to get it back."
+    },
+    {
+      "type": "image",
+      "text": ""
+    },
+    {
+      "type": "caption",
+      "text": "The courtyard beds after the March work day, before the soil was delivered."
+    },
+    {
+      "type": "h2",
+      "text": "Meet the Building Committee"
+    },
+    {
+      "type": "p",
+      "text": "The committee has five members this year, elected at the winter meeting. They meet on the last Wednesday of each month in the community room, and every resident is welcome to attend and raise a topic for the agenda."
+    },
+    {
+      "type": "p",
+      "text": "Minutes are pinned to the notice board by the lifts within a week of each meeting. Questions can also be posted in the letterbox marked with the committee logo."
+    },
+    {
+      "type": "h2",
+      "text": "Dates for Your Calendar"
+    },
+    {
+      "type": "p",
+      "text": "The spring clean of the shared stairwells takes place on the second Sunday of April, starting at ten. Gloves, bags and coffee will be provided, and the afternoon ends with soup in the courtyard if the weather allows."
+    },
+    {
+      "type": "p",
+      "text": "The window cleaners visit during the third week of May. Please clear your window sills the evening before."
+    },
+    {
+      "type": "h2",
+      "text": "From the Caretaker"
+    },
+    {
+      "type": "p",
+      "text": "The lift in the east stairwell will be serviced on the morning of the twelfth. It should be back in use by lunchtime, but please allow extra time if you have heavy shopping or a pram."
+    },
+    {
+      "type": "p",
+      "text": "Thank you to everyone who has been closing the courtyard gate at night."
+    }
+  ]
+}

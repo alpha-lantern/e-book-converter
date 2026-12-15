@@ -1,0 +1,63 @@
+{
+  "format_version": 1,
+  "id": "ho09_numbered_headings",
+  "pdf": "pdfs/ho09_numbered_headings.pdf",
+  "source": "synthetic holdout (engine/gold/holdout/generate.py)",
+  "description": "Numbered headings ('1 Introduction', '1.1 Scope', ...) at three levels, with a level-2 heading orphaned at the bottom of page 1 and its content on page 2.",
+  "notes": "Heading numbers are part of the heading text ('1.1 Scope'). Levels: title h1 20pt, 'N Title' h2 14pt bold, 'N.N Title' h3 bold at body size (10.5pt). '2 Keeping Records' is the last line of page 1; it is still one h2 directly followed by '2.1 Paper Documents' on page 2.",
+  "pages": 2,
+  "blocks": [
+    {
+      "type": "h1",
+      "text": "Household Records Policy"
+    },
+    {
+      "type": "h2",
+      "text": "1 Introduction"
+    },
+    {
+      "type": "p",
+      "text": "This short policy describes how our household keeps important records: what is kept, where it is stored and for how long. It is reviewed every January."
+    },
+    {
+      "type": "h3",
+      "text": "1.1 Scope"
+    },
+    {
+      "type": "p",
+      "text": "The policy covers contracts, insurance documents, tax papers, medical records, warranties and the receipts for large purchases. Everyday letters and leaflets are out of scope and are recycled once read."
+    },
+    {
+      "type": "h3",
+      "text": "1.2 Terms"
+    },
+    {
+      "type": "p",
+      "text": "A record is any document we may need to show to somebody else later. An original is the paper or file we received; a copy is a scan or photograph of it."
+    },
+    {
+      "type": "p",
+      "text": "The archive is the labelled box in the hall cupboard. The shared folder is the encrypted online folder that both adults can open from their phones."
+    },
+    {
+      "type": "h2",
+      "text": "2 Keeping Records"
+    },
+    {
+      "type": "h3",
+      "text": "2.1 Paper Documents"
+    },
+    {
+      "type": "p",
+      "text": "Originals go into the archive in the month they arrive. Each year has its own folder, and anything older than seven years is reviewed and, where allowed, shredded."
+    },
+    {
+      "type": "h3",
+      "text": "2.2 Digital Copies"
+    },
+    {
+      "type": "p",
+      "text": "Every original is scanned before it is filed. Scans are named with the date first, so that the shared folder sorts them in the order they arrived."
+    }
+  ]
+}
