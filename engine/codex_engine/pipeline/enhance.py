@@ -14,8 +14,12 @@ Entry points
 * :func:`enhance_blocks` - the stage function (pure, never raises for model or API problems).
 * :class:`Enhancer` - a client + options bundle that ``pipeline.run(..., enhancer=...)`` calls.
 * :class:`AnthropicEnhancerClient` - real client (lazy ``anthropic`` import; needs
-  ANTHROPIC_API_KEY). :class:`SimulatedEnhancerClient` - deterministic, no network.
-* :func:`build_enhancer` - "none" / "simulated" / "anthropic" -> Enhancer or None.
+  ANTHROPIC_API_KEY).
+* :class:`GeminiEnhancerClient` - real client (lazy ``google-genai`` import; needs
+  GEMINI_API_KEY or GOOGLE_API_KEY). Free-tier data may be used by Google: see
+  docs/ai_enhancer.md and CODEX_GEMINI_TIER.
+* :class:`SimulatedEnhancerClient` - deterministic, no network.
+* :func:`build_enhancer` - "none" / "simulated" / "anthropic" / "gemini" -> Enhancer or None.
 
 Operations (closed set; block indexes are the ``i`` values in the request = document order)
 ------------------------------------------------------------------------------------------
@@ -37,7 +41,10 @@ from __future__ import annotations
 import json
 import logging
 import os
+import random
 import re
+import sys
+import time
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from typing import Annotated, Any, Callable, Literal, Optional, Protocol, Sequence, Union
@@ -66,6 +73,18 @@ LONG_PROMPT_PRICES_PER_MTOK: dict[str, tuple[int, dict[str, float]]] = {
     "claude-haiku-5-5": (100_000, {"input": 0.50, "output": 2.50, "cache_write": 0.625,
                                    "cache_read": 0.05}),
 }
+
+# Google Gemini API, paid tier, Standard inference, text, USD per million tokens. Source:
+# https://aistudio.google.com/docs/pricing (read 2026-12-16; ai.google.dev/gemini-api/docs/pricing
+# redirects there). "cache_read" is the published context-caching price. There is no per-token
+# cache-write charge for implicit caching, so these entries have no "cache_write" key and the
+# Gemini client never reports cache-write tokens. On the FREE tier these models are "Free of
+# charge": the client reports cost 0 with a note instead of using this table.
+PRICES_PER_MTOK.update({
+    "gemini-3.5-flash-lite": {"input": 0.30, "output": 2.50, "cache_read": 0.03},
+    "gemini-3.1-flash-lite": {"input": 0.25, "output": 1.50, "cache_read": 0.025},
+    "gemini-2.5-flash-lite": {"input": 0.10, "output": 0.40, "cache_read": 0.01},
+})
 
 # Cheapest current model in the skill's table that supports structured outputs; the skill
 # describes Haiku 5.5 as the fast, low-cost model for "classification, routing, extraction".
@@ -214,6 +233,7 @@ class Usage:
     cache_read_input_tokens: int = 0
     cost_usd: Optional[float] = 0.0          # None once any request had no known price
     estimated: bool = False                  # True when tokens are estimates (simulated client)
+    cost_note: Optional[str] = None          # e.g. "free tier: no charge" (shown when set)
 
     def add(self, other: "Usage") -> None:
         self.requests += other.requests
@@ -224,6 +244,7 @@ class Usage:
         self.cost_usd = (None if self.cost_usd is None or other.cost_usd is None
                          else self.cost_usd + other.cost_usd)
         self.estimated = self.estimated or other.estimated
+        self.cost_note = self.cost_note or other.cost_note
 
     @property
     def total_tokens(self) -> int:
@@ -231,13 +252,16 @@ class Usage:
                 + self.cache_read_input_tokens)
 
     def as_dict(self) -> dict:
-        return {"requests": self.requests, "input_tokens": self.input_tokens,
-                "output_tokens": self.output_tokens,
-                "cache_creation_input_tokens": self.cache_creation_input_tokens,
-                "cache_read_input_tokens": self.cache_read_input_tokens,
-                "total_tokens": self.total_tokens,
-                "cost_usd": None if self.cost_usd is None else round(self.cost_usd, 6),
-                "estimated": self.estimated}
+        out = {"requests": self.requests, "input_tokens": self.input_tokens,
+               "output_tokens": self.output_tokens,
+               "cache_creation_input_tokens": self.cache_creation_input_tokens,
+               "cache_read_input_tokens": self.cache_read_input_tokens,
+               "total_tokens": self.total_tokens,
+               "cost_usd": None if self.cost_usd is None else round(self.cost_usd, 6),
+               "estimated": self.estimated}
+        if self.cost_note:
+            out["cost_note"] = self.cost_note
+        return out
 
 
 def estimate_cost(model: str, usage: Usage) -> Optional[float]:
@@ -250,7 +274,7 @@ def estimate_cost(model: str, usage: Usage) -> Optional[float]:
     if long is not None and prompt > long[0]:
         prices = long[1]
     return (usage.input_tokens * prices["input"] + usage.output_tokens * prices["output"]
-            + usage.cache_creation_input_tokens * prices["cache_write"]
+            + usage.cache_creation_input_tokens * prices.get("cache_write", prices["input"])
             + usage.cache_read_input_tokens * prices["cache_read"]) / 1_000_000
 
 
@@ -883,6 +907,276 @@ class AnthropicEnhancerClient:
         return ClientResponse(ops=data["ops"], usage=usage)
 
 
+# --------------------------------------------------------------------------- Gemini client
+
+# Facts below were read from Google's official docs on 2026-12-16 (see docs/ai_enhancer.md):
+# * https://aistudio.google.com/docs/models: gemini-3.5-flash-lite is stable and recommended for
+#   new projects; https://aistudio.google.com/docs/pricing: it is on the free tier.
+# * https://aistudio.google.com/docs/api-key: the SDK reads GEMINI_API_KEY or GOOGLE_API_KEY;
+#   "If both are set, GOOGLE_API_KEY takes precedence."
+# * https://aistudio.google.com/docs/pricing and /docs/terms: free-tier ("Unpaid Services")
+#   prompts and responses ARE used to improve Google's products and may be read by human
+#   reviewers; paid-tier ones are not used to improve products.
+GEMINI_DEFAULT_MODEL = "gemini-3.5-flash-lite"
+GEMINI_KEY_ENV_VARS = ("GOOGLE_API_KEY", "GEMINI_API_KEY")   # SDK precedence order
+GEMINI_TIER_ENV = "CODEX_GEMINI_TIER"                        # "free" (default) or "paid"
+GEMINI_MIN_INTERVAL_ENV = "CODEX_GEMINI_MIN_INTERVAL"        # seconds between requests
+GEMINI_TIERS = ("free", "paid")
+# Google publishes free-tier rate limits only inside AI Studio, not in the docs, so this is a
+# conservative pacing default (at most ~10 requests per minute), not a published limit.
+GEMINI_FREE_MIN_INTERVAL = 6.0
+GEMINI_FREE_TIER_WARNING = (
+    "WARNING: --enhance gemini on the FREE tier: Google may use free-tier prompts and responses "
+    "to improve its products, and human reviewers may read them. Do not send client or "
+    "confidential books on the free tier. Use a paid-tier key (and set CODEX_GEMINI_TIER=paid) "
+    "or leave the enhancer off. See docs/ai_enhancer.md."
+)
+_GEMINI_RETRY_STATUS = {408, 429, 500, 502, 503, 504}
+_free_tier_warned = False
+
+
+def gemini_tier() -> str:
+    """Billing tier declared in CODEX_GEMINI_TIER ("free" when unset). Raises on bad values.
+
+    The engine cannot detect the tier from a key: this is the operator's declaration. It only
+    controls the privacy warning, the scoring guard and how cost is reported.
+    """
+    tier = (os.environ.get(GEMINI_TIER_ENV) or "free").strip().lower()
+    if tier not in GEMINI_TIERS:
+        raise EnhancerUnavailable(f"{GEMINI_TIER_ENV} must be 'free' or 'paid'")
+    return tier
+
+
+def warn_gemini_free_tier() -> None:
+    """Print the free-tier privacy warning to stderr once per process."""
+    global _free_tier_warned
+    if _free_tier_warned:
+        return
+    _free_tier_warned = True
+    log.warning("enhance: %s", GEMINI_FREE_TIER_WARNING)
+    print(GEMINI_FREE_TIER_WARNING, file=sys.stderr, flush=True)
+
+
+def gemini_json_schema(schema: Any) -> Any:
+    """OPS_JSON_SCHEMA adapted to the Gemini structured-output subset.
+
+    Gemini's ``response_json_schema`` does not list ``const`` among supported keywords, and
+    its docs express nullable values as a type array. So ``{"const": v}`` becomes
+    ``{"type": "string", "enum": [v]}``, a bare string ``enum`` gets ``"type": "string"``, and
+    ``anyOf [{"type": T}, {"type": "null"}]`` becomes ``{"type": [T, "null"]}``. Everything else
+    is unchanged; Pydantic re-validates every op client-side.
+    """
+    if isinstance(schema, list):
+        return [gemini_json_schema(s) for s in schema]
+    if not isinstance(schema, dict):
+        return schema
+    if set(schema) == {"const"} and isinstance(schema["const"], str):
+        return {"type": "string", "enum": [schema["const"]]}
+    alts = schema.get("anyOf")
+    if (set(schema) == {"anyOf"} and isinstance(alts, list) and len(alts) == 2
+            and all(isinstance(a, dict) and set(a) == {"type"} for a in alts)
+            and {"type": "null"} in alts):
+        other = next(a["type"] for a in alts if a["type"] != "null")
+        return {"type": [other, "null"]}
+    out = {k: gemini_json_schema(v) for k, v in schema.items()}
+    if "enum" in out and "type" not in out and all(isinstance(e, str) for e in out["enum"]):
+        out = {"type": "string", **out}
+    return out
+
+
+GEMINI_OPS_JSON_SCHEMA: dict[str, Any] = gemini_json_schema(OPS_JSON_SCHEMA)
+
+
+def _retry_after_seconds(exc: Any) -> Optional[float]:
+    """A server retry hint, if the error carries one (best effort; not documented by Google).
+
+    Looks for a ``Retry-After`` header on the HTTP response and for a
+    ``google.rpc.RetryInfo`` ``retryDelay`` (e.g. "37s") in the error details.
+    """
+    resp = getattr(exc, "response", None)
+    headers = getattr(resp, "headers", None)
+    if headers is not None:
+        try:
+            value = headers.get("retry-after") or headers.get("Retry-After")
+            if value is not None:
+                return max(0.0, float(value))
+        except (TypeError, ValueError, AttributeError):
+            pass
+    details = getattr(exc, "details", None)
+    if isinstance(details, dict):
+        err = details.get("error", details)
+        details = err.get("details") if isinstance(err, dict) else None
+    if isinstance(details, list):
+        for d in details:
+            delay = d.get("retryDelay") if isinstance(d, dict) else None
+            if isinstance(delay, str):
+                m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)s\s*", delay)
+                if m:
+                    return float(m.group(1))
+    return None
+
+
+class GeminiEnhancerClient:
+    """Real client for the Google Gemini API (``google-genai`` SDK, ``generate_content`` with a
+    JSON response schema).
+
+    * The SDK is imported lazily here, so the parser and CI work without it.
+    * The key comes from GOOGLE_API_KEY or GEMINI_API_KEY (the SDK's own precedence) and is
+      never logged or put in an error message.
+    * ``generate_content`` is stateless. Google calls it a legacy API in favour of the
+      Interactions API, which stores each interaction server-side by default; stateless calls
+      fit one-shot chunks better. UNTESTED against the real API.
+    * Rate limits: the SDK's own retries are disabled; this client retries 429 / 408 / 5xx up
+      to ``max_retries`` times with exponential backoff and jitter, honouring a server retry
+      hint when one is present, then raises EnhancerError so enhance_blocks keeps the
+      rule-based blocks. After a persistent 429 it stops calling the API for the rest of the
+      run. ``min_interval`` spaces requests (free-tier pacing).
+    * ``tier`` ("free" | "paid", default from CODEX_GEMINI_TIER): "free" prints a one-time
+      privacy warning and reports cost 0 with a note; "paid" uses PRICES_PER_MTOK.
+    """
+
+    def __init__(self, model: str = GEMINI_DEFAULT_MODEL, *, tier: Optional[str] = None,
+                 min_interval: Optional[float] = None, max_retries: int = 4,
+                 base_delay: float = 2.0, max_delay: float = 60.0,
+                 max_output_tokens: int = 16_000, timeout: float = 120.0,
+                 thinking_level: Optional[str] = None,
+                 sleep: Callable[[float], None] = time.sleep,
+                 clock: Callable[[], float] = time.monotonic):
+        self.tier = tier if tier is not None else gemini_tier()
+        if self.tier not in GEMINI_TIERS:
+            raise EnhancerUnavailable(f"Gemini tier must be 'free' or 'paid', not {self.tier!r}")
+        api_key = next((os.environ[v] for v in GEMINI_KEY_ENV_VARS if os.environ.get(v)), None)
+        if not api_key:
+            raise EnhancerUnavailable("GEMINI_API_KEY (or GOOGLE_API_KEY) is not set")
+        try:
+            import importlib  # noqa: PLC0415
+            genai = importlib.import_module("google.genai")
+            errors = importlib.import_module("google.genai.errors")
+        except ImportError as exc:
+            raise EnhancerUnavailable(
+                "the 'google-genai' package is not installed (pip install -r "
+                "engine/requirements-enhance.txt)") from exc
+        if min_interval is None:
+            env = os.environ.get(GEMINI_MIN_INTERVAL_ENV)
+            try:
+                min_interval = float(env) if env else (
+                    GEMINI_FREE_MIN_INTERVAL if self.tier == "free" else 0.0)
+            except ValueError:
+                raise EnhancerUnavailable(f"{GEMINI_MIN_INTERVAL_ENV} must be a number") from None
+        self._errors = errors
+        # vertexai=False: always the Gemini Developer API. attempts=1: the SDK does not retry,
+        # this client owns retries (bounded, with fallback). timeout is in milliseconds.
+        self._client = genai.Client(api_key=api_key, vertexai=False, http_options={
+            "timeout": int(timeout * 1000), "retry_options": {"attempts": 1}})
+        self.model = model
+        self.min_interval = max(0.0, float(min_interval))
+        self.max_retries = max(0, int(max_retries))
+        self.base_delay, self.max_delay = base_delay, max_delay
+        self.max_output_tokens = max_output_tokens
+        self.thinking_level = thinking_level
+        self._sleep, self._clock = sleep, clock
+        self._last_request: Optional[float] = None
+        self._rate_limited = False
+        if self.tier == "free":
+            warn_gemini_free_tier()
+
+    def build_params(self, request: EnhanceRequest) -> dict:
+        """``generate_content`` keyword arguments (no network)."""
+        config: dict[str, Any] = {
+            "system_instruction": SYSTEM_PROMPT,
+            "response_mime_type": "application/json",
+            "response_json_schema": GEMINI_OPS_JSON_SCHEMA,
+            "max_output_tokens": self.max_output_tokens,
+            "temperature": 0.0,
+        }
+        if self.thinking_level:
+            config["thinking_config"] = {"thinking_level": self.thinking_level}
+        return {"model": self.model, "contents": request.user_content(), "config": config}
+
+    def _pace(self) -> None:
+        if self._last_request is not None and self.min_interval > 0:
+            wait = self._last_request + self.min_interval - self._clock()
+            if wait > 0:
+                self._sleep(wait)
+        self._last_request = self._clock()
+
+    def _backoff(self, attempt: int, hint: Optional[float]) -> float:
+        delay = self.base_delay * (2 ** attempt)
+        delay = min(self.max_delay, delay + random.uniform(0, self.base_delay))
+        return max(delay, hint) if hint is not None else delay
+
+    def _call(self, params: dict) -> Any:
+        """One request with bounded retries. Raises EnhancerError (never with the key)."""
+        api_error = self._errors.APIError
+        for attempt in range(self.max_retries + 1):
+            self._pace()
+            try:
+                return self._client.models.generate_content(**params)
+            except api_error as exc:
+                code = getattr(exc, "code", None)
+                status = getattr(exc, "status", None)
+                if code not in _GEMINI_RETRY_STATUS:
+                    raise EnhancerError(f"API error {code} {status or ''}".strip()) from None
+                hint = _retry_after_seconds(exc)
+                if attempt >= self.max_retries or (hint is not None and hint > self.max_delay):
+                    if code == 429:
+                        self._rate_limited = True
+                        raise EnhancerError(
+                            f"rate limited (429 {status or 'RESOURCE_EXHAUSTED'}) after "
+                            f"{attempt + 1} attempts; skipping further Gemini requests in this "
+                            "run") from None
+                    raise EnhancerError(f"API error {code} {status or ''} after "
+                                        f"{attempt + 1} attempts".strip()) from None
+                delay = self._backoff(attempt, hint)
+                log.info("enhance: Gemini %s, retrying in %.1fs (attempt %d of %d)",
+                         code, delay, attempt + 2, self.max_retries + 1)
+                self._sleep(delay)
+            except Exception as exc:  # noqa: BLE001 - timeouts, connection errors (httpx)
+                # Only the type name: SDK / transport messages are not echoed into warnings.
+                raise EnhancerError(f"request failed: {type(exc).__name__}") from None
+        raise EnhancerError("retries exhausted")  # pragma: no cover - loop always returns/raises
+
+    def propose(self, request: EnhanceRequest) -> ClientResponse:
+        if self._rate_limited:
+            raise EnhancerError("Gemini rate limit persisted earlier in this run; not called")
+        response = self._call(self.build_params(request))
+        u = getattr(response, "usage_metadata", None)
+        prompt = (getattr(u, "prompt_token_count", 0) or 0) if u is not None else 0
+        cached = (getattr(u, "cached_content_token_count", 0) or 0) if u is not None else 0
+        out = ((getattr(u, "candidates_token_count", 0) or 0)
+               + (getattr(u, "thoughts_token_count", 0) or 0)) if u is not None else 0
+        # prompt_token_count includes cached tokens; thinking tokens are billed as output.
+        usage = Usage(requests=1, input_tokens=max(0, prompt - cached), output_tokens=out,
+                      cache_read_input_tokens=cached)
+        if self.tier == "free":
+            usage.cost_usd, usage.cost_note = 0.0, "Gemini free tier: no charge"
+        else:
+            usage.cost_usd = estimate_cost(self.model, usage)
+        feedback = getattr(response, "prompt_feedback", None)
+        if feedback is not None and getattr(feedback, "block_reason", None):
+            raise EnhancerError(f"prompt blocked: {_enum_name(feedback.block_reason)}")
+        candidates = getattr(response, "candidates", None) or []
+        finish = _enum_name(getattr(candidates[0], "finish_reason", None)) if candidates else None
+        if finish not in (None, "STOP", "FINISH_REASON_UNSPECIFIED"):
+            raise EnhancerError(f"finish_reason={finish}")
+        text = getattr(response, "text", None)
+        if not text:
+            raise EnhancerError("no text in response")
+        try:
+            data = json.loads(text)
+        except json.JSONDecodeError:
+            raise EnhancerError("response is not valid JSON") from None
+        if not isinstance(data, dict) or not isinstance(data.get("ops"), list):
+            raise EnhancerError("response has no 'ops' list")
+        return ClientResponse(ops=data["ops"], usage=usage)
+
+
+def _enum_name(value: Any) -> Optional[str]:
+    if value is None:
+        return None
+    return str(getattr(value, "name", None) or getattr(value, "value", None) or value)
+
+
 _BULLET_ONLY = re.compile(r"^[•◦▪▫●○■□‣⁃\-–]$")
 _BULLET_START = re.compile(r"^[•◦▪▫●○■□‣⁃]\s+\S")
 _ORDERED_START = re.compile(r"^(?:\d{1,3}|[a-zA-Z])[.)]\s+\S")
@@ -1040,17 +1334,20 @@ def _heuristic_ops(req: EnhanceRequest) -> list[dict]:
 
 # --------------------------------------------------------------------------- factory
 
-ENHANCE_MODES = ("none", "simulated", "anthropic")
+ENHANCE_MODES = ("none", "simulated", "anthropic", "gemini")
 
 
 def build_enhancer(mode: str, *, model: Optional[str] = None,
                    options: Optional[EnhanceOptions] = None) -> Optional[Enhancer]:
-    """"none" -> None (no data leaves the machine); "simulated"; "anthropic" (opt-in, needs
-    ANTHROPIC_API_KEY and the optional SDK; raises EnhancerUnavailable otherwise)."""
+    """"none" -> None (no data leaves the machine); "simulated"; "anthropic" or "gemini"
+    (opt-in, need an API key and the optional SDK; raise EnhancerUnavailable otherwise).
+    "gemini" on the free tier (CODEX_GEMINI_TIER unset or "free") prints a privacy warning."""
     if mode == "none":
         return None
     if mode == "simulated":
         return Enhancer(SimulatedEnhancerClient("heuristic"), options)
     if mode == "anthropic":
         return Enhancer(AnthropicEnhancerClient(model or DEFAULT_MODEL), options)
+    if mode == "gemini":
+        return Enhancer(GeminiEnhancerClient(model or GEMINI_DEFAULT_MODEL), options)
     raise ValueError(f"unknown enhance mode {mode!r}; expected one of {ENHANCE_MODES}")
