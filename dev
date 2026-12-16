@@ -27,6 +27,40 @@ ensure_venv() {
     fi
 }
 
+# npm workspaces: one install at the repo root covers codex-ui, reader, editor and e2e.
+ensure_node_modules() {
+    if [ ! -d "$PROJECT_ROOT/node_modules" ]; then
+        echo "Installing Node dependencies (npm workspaces, repo root)..."
+        (cd "$PROJECT_ROOT" && npm install)
+    fi
+}
+
+# Exports the LOCAL Supabase stack's URL and keys from `supabase status -o env`
+# without printing them. Never reads .env (it may point at production).
+load_local_stack_env() {
+    if ! command -v supabase >/dev/null 2>&1; then
+        echo "Error: the Supabase CLI is not installed (https://supabase.com/docs/guides/local-development)."
+        exit 1
+    fi
+    local status_env
+    if ! status_env="$(cd "$PROJECT_ROOT" && supabase status -o env 2>/dev/null)"; then
+        echo "Error: the local Supabase stack is not running. Start it with: supabase start"
+        exit 1
+    fi
+    _stack_get() { printf '%s\n' "$status_env" | sed -n "s/^$1=\"\(.*\)\"$/\1/p" | head -n1; }
+    export SUPABASE_URL="$(_stack_get API_URL)"
+    export SUPABASE_ANON_KEY="$(_stack_get ANON_KEY)"
+    export SUPABASE_SERVICE_ROLE_KEY="$(_stack_get SERVICE_ROLE_KEY)"
+    local mail
+    mail="$(_stack_get MAILPIT_URL)"
+    [ -n "$mail" ] || mail="$(_stack_get INBUCKET_URL)"
+    export MAILPIT_URL="$mail"
+    case "$SUPABASE_URL" in
+        http://127.0.0.1:*|http://localhost:*|http://host.docker.internal:*) ;;
+        *) echo "Error: SUPABASE_URL is not a local stack; refusing to continue."; exit 1 ;;
+    esac
+}
+
 show_help() {
     cat << EOF
 Project Codex - Developer CLI
@@ -37,6 +71,12 @@ Usage:
                                          Options: --pipeline v1|v2, --enhance none|simulated|anthropic|gemini,
                                          --enhance-model MODEL
   ./dev reader                           Start the Astro Reader preview dev server
+  ./dev worker [--once] [--interval S]   Local parse worker: polls the LOCAL Supabase stack for
+                                         queued books and runs download -> parse -> sync
+                                         (stand-in for the GitHub Actions parse job)
+  ./dev e2e [playwright args]            Playwright end-to-end tests against the local stack
+                                         (needs: supabase start, ./dev worker, the editor; see
+                                         docs/phase-2/DEVELOPING.md)
   ./dev admin                            Launch Flutter Admin Dashboard (Web release mode)
   ./dev export <manifest.json>           Package an E-book into a standalone PWA zip
   ./dev test                             Run all unit test suites (Python & Flutter)
@@ -51,6 +91,8 @@ Examples:
   ./dev admin
   ./dev export manifest.json
   ./dev score --json > score.json
+  ./dev worker
+  ./dev e2e --grep isolation
 EOF
 }
 
@@ -78,11 +120,8 @@ case "$1" in
 
     reader)
         echo "Starting Astro Reader Dev Server..."
+        ensure_node_modules
         cd "$PROJECT_ROOT/reader"
-        if [ ! -d "node_modules" ]; then
-            echo "Installing Node dependencies..."
-            npm install --legacy-peer-deps
-        fi
         # Never write into the tracked fixture (mock_manifest.json): it is public, synthetic
         # content. A locally parsed manifest goes to the gitignored local_manifest.json, which
         # the pages prefer when present (see src/utils/bundledManifest.ts).
@@ -106,6 +145,23 @@ case "$1" in
             echo "No ./manifest.json found; showing the synthetic sample book"
         fi
         npm run dev
+        ;;
+
+    worker)
+        shift
+        load_local_stack_env
+        ensure_venv
+        export PYTHONPATH="$PROJECT_ROOT/engine:$PYTHONPATH"
+        exec python3 "$PROJECT_ROOT/scripts/dev_worker.py" "$@"
+        ;;
+
+    e2e)
+        shift
+        load_local_stack_env
+        ensure_node_modules
+        cd "$PROJECT_ROOT"
+        npx -w e2e playwright install chromium
+        E2E_START_EDITOR="${E2E_START_EDITOR:-1}" npm run -w e2e test -- "$@"
         ;;
 
     admin)
