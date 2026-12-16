@@ -18,6 +18,11 @@ describe('supabase error mapping', () => {
     expect(fromPostgrestError({ code: 'PT401', message: 'x' }).code).toBe('not_authenticated');
     expect(fromPostgrestError({ code: 'PGRST301', message: 'jwt expired' }).code).toBe('not_authenticated');
     expect(fromPostgrestError({ code: 'XX000', message: 'boom' }).code).toBe('unknown');
+    // Internal server text never becomes the message or a detail.
+    const internal = fromPostgrestError({ code: 'P0001', message: 'books: original_pdf_url must point into the caller\'s raw_pdfs folder' });
+    expect(internal.code).toBe('unknown');
+    expect(internal.message).toBe('Unexpected server error.');
+    expect(internal.detail).toBeUndefined();
     expect(fromPostgrestError(new TypeError('Failed to fetch')).code).toBe('network');
   });
   it('maps auth errors', () => {
@@ -40,6 +45,12 @@ describe('supabase row helpers', () => {
     expect(storagePathFromPdfUrl(`http://127.0.0.1:54321/storage/v1/object/public/raw_pdfs/${path}`)).toBe(path);
     expect(storagePathFromPdfUrl('https://example.com/other.pdf')).toBeNull();
     expect(storagePathFromPdfUrl(null)).toBeNull();
+    // Parent segments are rejected after decoding, not before.
+    const base = 'http://127.0.0.1:54321/storage/v1/object/public/raw_pdfs/';
+    expect(storagePathFromPdfUrl(`${base}u1/%2e%2e/u2/x.pdf`)).toBeNull();
+    expect(storagePathFromPdfUrl(`${base}u1/../u2/x.pdf`)).toBeNull();
+    expect(storagePathFromPdfUrl(`${base}%2Fetc/x.pdf`)).toBeNull();
+    expect(storagePathFromPdfUrl(`${base}u1/%E0%A4%A.pdf`)).toBeNull();
   });
   it('never passes raw tracebacks through as error messages', () => {
     const row = { id: 'x', title: 't', slug: 's', status: 'failed' as const, error_log: 'Error during parsing: boom\nTraceback (most recent call last)', is_published: false, updated_at: '' };

@@ -132,4 +132,62 @@ describe('autosave', () => {
     await new Promise((r) => setTimeout(r, 80));
     expect(t.save).not.toHaveBeenCalled();
   });
+
+  describe('settle (before restore or leaving)', () => {
+    it('sends a debounced change right away and resolves true once saved', async () => {
+      const t = await setup({ delayMs: 60_000 });
+      t.saver.change(edit(t.blocks, 'typed just now'));
+      expect(t.save).not.toHaveBeenCalled();
+      await expect(t.saver.settle()).resolves.toBe(true);
+      expect(t.saver.hasUnsavedChanges()).toBe(false);
+      expect((await t.backend.getManifest(t.bookId)).manifest.blocks?.[1].content).toBe('typed just now');
+      expect(t.saver.baseRevision).toBe(t.saved[0].revision);
+    });
+
+    it('waits for the save in flight and the follow-up save of later edits', async () => {
+      const t = await setup({ delayMs: 60_000 });
+      const one = edit(t.blocks, 'one');
+      t.saver.change(one);
+      void t.saver.flush();
+      t.saver.change(edit(one, 'two'));
+      await expect(t.saver.settle()).resolves.toBe(true);
+      expect((await t.backend.getManifest(t.bookId)).manifest.blocks?.[1].content).toBe('two');
+      expect(t.save).toHaveBeenCalledTimes(2);
+    });
+
+    it('resolves true at once when nothing is pending', async () => {
+      const t = await setup();
+      await expect(t.saver.settle()).resolves.toBe(true);
+      expect(t.save).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['a conflict', (t: Awaited<ReturnType<typeof setup>>) => t.backend.debug.touchRevision(t.bookId), 'conflict'],
+      ['a network error', (t: Awaited<ReturnType<typeof setup>>) => t.backend.debug.failNext('network'), 'retrying'],
+    ] as const)('resolves false on %s and keeps the changes', async (_name, breakIt, kind) => {
+      const t = await setup({ delayMs: 60_000 });
+      breakIt(t);
+      t.saver.change(edit(t.blocks, 'unsaved'));
+      await expect(t.saver.settle()).resolves.toBe(false);
+      expect(t.status().kind).toBe(kind);
+      expect(t.saver.hasUnsavedChanges()).toBe(true);
+      t.saver.dispose();
+    });
+
+    it('resolves false for an invalid manifest without sending it', async () => {
+      const t = await setup({ delayMs: 60_000 });
+      t.saver.change(edit(t.blocks, 'x'.repeat(MAX_BLOCK_CONTENT + 1)));
+      await expect(t.saver.settle()).resolves.toBe(false);
+      expect(t.save).not.toHaveBeenCalled();
+    });
+
+    it('discard drops pending changes so a later flush sends nothing', async () => {
+      const t = await setup({ delayMs: 60_000 });
+      t.saver.change(edit(t.blocks, 'thrown away'));
+      t.saver.discard();
+      expect(t.saver.hasUnsavedChanges()).toBe(false);
+      await t.saver.flush();
+      expect(t.save).not.toHaveBeenCalled();
+    });
+  });
 });

@@ -34,10 +34,13 @@ export default defineConfig({
         url: editorUrl,
         reuseExistingServer: !process.env.CI,
         timeout: 120_000,
-        // ASSUMPTION: the editor reads these Vite variables (agent C owns the names).
+        // editor/src/config.ts. Parse mode 'local' makes uploads call
+        // request_parse() so ./dev worker converts them (the trigger-parser
+        // function has no GitHub token locally).
         env: {
           VITE_SUPABASE_URL: process.env.SUPABASE_URL ?? '',
           VITE_SUPABASE_ANON_KEY: process.env.SUPABASE_ANON_KEY ?? '',
+          VITE_CODEX_PARSE_MODE: 'local',
         },
       }
     : undefined,

@@ -102,6 +102,13 @@ export interface MockBackend extends CodexBackend {
     openResetLink(email: string): void;
     /** Makes the next backend call fail with this code. */
     failNext(code: BackendError['code']): void;
+    /**
+     * Simulated storage objects of a book ("book_images/<owner>/<book>/pN/x.webp",
+     * "raw_pdfs/<owner>/<name>.pdf"), as the Supabase backend would remove them.
+     */
+    filesOf(bookId: string): string[];
+    /** The next deleteBook cannot remove the book's files (Storage error). */
+    failFileRemoval(): void;
     /** Ids of the demo user's seeded books. */
     seedIds: { garden: string; bread: string; scanned: string; processing: string };
     /** Stops all timers. */
@@ -142,6 +149,22 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
   let session: Session | null = null;
   let revisionSeq = 1000;
   let pendingFailure: BackendError['code'] | null = null;
+  let failFileRemoval = false;
+  const files = new Map<string, Set<string>>();
+  const addFiles = (b: BookRec, paths: string[]) => {
+    const set = files.get(b.id) ?? new Set<string>();
+    for (const p of paths) set.add(p);
+    files.set(b.id, set);
+  };
+  /** Stands in for the parser's image upload to book_images/<owner>/<book>/<prefix>/. */
+  const addImages = (b: BookRec, prefix: string, manifest: CodexManifest) =>
+    addFiles(
+      b,
+      (manifest.blocks ?? []).flatMap((x) => {
+        const m = typeof x.src === 'string' ? IMAGE_SRC_RE.exec(x.src) : null;
+        return m ? [`book_images/${b.ownerId}/${b.id}/${prefix}/${m[1]}.${m[2]}`] : [];
+      }),
+    );
 
   const later = (ms: number, fn: () => void) => {
     const t = setTimeout(() => {
@@ -281,11 +304,13 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       } else {
         const list = versions.get(b.id) ?? [];
         const n = list.reduce((m, v) => Math.max(m, v.version), 0) + 1;
+        const manifest = convertedManifest(b.title);
+        addImages(b, `p${n}`, manifest);
         addVersion(b, {
           source: 'parse',
           baseVersion: null,
           assetPrefix: `p${n}`,
-          manifest: convertedManifest(b.title),
+          manifest,
           createdBy: null,
         });
         b.status = 'completed';
@@ -311,6 +336,7 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       createdAt: now() - 3 * day,
     });
     addVersion(garden, { source: 'parse', baseVersion: null, assetPrefix: 'p1', manifest: gardenGuide(), createdBy: null });
+    addImages(garden, 'p1', gardenGuide());
     const firstEdit = gardenGuide();
     firstEdit.blocks![1] = { ...firstEdit.blocks![1], content: 'A quiet garden asks for **very little** and gives back a place to *slow down*.' };
     const v2 = addVersion(garden, { source: 'edit', baseVersion: 1, assetPrefix: 'p1', manifest: firstEdit, createdBy: demo.id });
@@ -319,6 +345,7 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
 
     const bread = createBook(demo.id, { title: 'Weeknight Bread Notes', status: 'completed', author: 'Tomas Reyes' });
     addVersion(bread, { source: 'parse', baseVersion: null, assetPrefix: 'p1', manifest: breadNotes(), createdBy: null });
+    addImages(bread, 'p1', breadNotes());
     bread.updatedAt = now() - day;
 
     const scanned = createBook(demo.id, {
@@ -432,6 +459,17 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
     async deleteBook(bookId) {
       await enter();
       ownBook(bookId);
+      // As supabase.ts: files first, row last; on a storage failure the book
+      // stays so the user can retry.
+      if (failFileRemoval) {
+        failFileRemoval = false;
+        throw new BackendError(
+          'unknown',
+          'delete_files_failed',
+          'Codex could not remove all of this book’s files, so the book was kept. Try deleting it again.',
+        );
+      }
+      files.delete(bookId);
       books.delete(bookId);
       versions.delete(bookId);
     },
@@ -451,6 +489,7 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
         statusDetail: 'Queued',
         parseOutcome: /scan/i.test(file.name) ? 'scanned' : 'ok',
       });
+      addFiles(b, [`raw_pdfs/${user.userId}/${sanitizeName(file.name)}_${b.id}.pdf`]);
       parseLog.push({ userId: user.userId, bookId: b.id, at: now() });
       emit(b);
       later(opts.parseStepMs, () => runParse(b));
@@ -578,6 +617,12 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       },
       failNext(code) {
         pendingFailure = code;
+      },
+      filesOf(bookId) {
+        return [...(files.get(bookId) ?? [])].sort();
+      },
+      failFileRemoval() {
+        failFileRemoval = true;
       },
       seedIds,
       dispose() {

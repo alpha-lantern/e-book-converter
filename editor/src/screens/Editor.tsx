@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router';
+import { Link, useNavigate, useParams } from 'react-router';
 import type { CodexManifest } from '@codex/ui/types';
 import { useBackend } from '../app/BackendContext';
+import { useLeaveCheck } from '../app/LeaveGuard';
 import { Alert } from '../components/Alert';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { Loading } from '../components/Loading';
-import { Canvas } from '../canvas';
+import { Canvas, type CanvasControl } from '../canvas';
 import { BackendError, type BookDetails, type LoadedManifest, type SaveResult, type VersionInfo } from '../data/backend';
 import { ensureBlockIds } from '../data/manifestRules';
 import { BookSettings } from '../editor/BookSettings';
@@ -31,7 +32,10 @@ export function Editor() {
   const [restoreTarget, setRestoreTarget] = useState<VersionInfo | null>(null);
   const [restoring, setRestoring] = useState(false);
   const [notice, setNotice] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
+  const [discardPrompt, setDiscardPrompt] = useState<{ reason: 'restore' | 'leave'; resolve(ok: boolean): void } | null>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
+  const canvas = useRef<CanvasControl | null>(null);
+  const navigate = useNavigate();
   // The canvas remounts on every (re)load, but not when a save changes the version number.
   const loadCount = useRef(0);
 
@@ -83,16 +87,60 @@ export function Editor() {
       .catch(() => undefined);
   }, [backend, bookId]);
 
+  /** Asks whether to drop edits that could not be saved; drops them on yes. */
+  const askDiscard = useCallback(async (reason: 'restore' | 'leave', c: CanvasControl): Promise<boolean> => {
+    const discard = await new Promise<boolean>((resolve) => setDiscardPrompt({ reason, resolve }));
+    setDiscardPrompt(null);
+    if (discard) c.discard();
+    return discard;
+  }, []);
+
+  /**
+   * Saves pending edits and waits. When they cannot be saved, asks the user
+   * whether to discard them. Resolves true when it is fine to go on.
+   */
+  const ensureSaved = useCallback(
+    async (reason: 'restore' | 'leave'): Promise<boolean> => {
+      const c = canvas.current;
+      if (!c || (await c.settle()) || !c.hasUnsavedChanges()) return true;
+      return askDiscard(reason, c);
+    },
+    [askDiscard],
+  );
+
+  useLeaveCheck(() => ensureSaved('leave'));
+
+  async function backToLibrary(e: React.MouseEvent<HTMLAnchorElement>) {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    if (await ensureSaved('leave')) navigate('/');
+  }
+
   async function restore() {
     if (state.kind !== 'ready' || !restoreTarget) return;
+    const target = restoreTarget;
     setRestoring(true);
+    // Unsaved keystrokes go in first; restoring with a stale revision would
+    // fail, and remounting the canvas would drop them.
+    const c = canvas.current;
+    let discarded = false;
+    if (c && !(await c.settle()) && c.hasUnsavedChanges()) {
+      setRestoring(false);
+      setRestoreTarget(null);
+      if (!(await askDiscard('restore', c))) return;
+      discarded = true;
+      setRestoring(true);
+    }
     try {
-      const result = await backend.restoreVersion(bookId, restoreTarget.version, state.loaded.revision);
+      const baseRevision = canvas.current?.revision() ?? state.loaded.revision;
+      const result = await backend.restoreVersion(bookId, target.version, baseRevision);
       await load(result.version);
       setSaveState({ kind: 'idle' });
-      setNotice({ tone: 'success', text: `Version ${restoreTarget.version} was restored as version ${result.version}.` });
+      setNotice({ tone: 'success', text: `Version ${target.version} was restored as version ${result.version}.` });
       titleRef.current?.focus();
     } catch (err) {
+      // The discarded canvas no longer saves; reopen the current version.
+      if (discarded) void load();
       const conflict = err instanceof BackendError && err.code === 'version_conflict';
       setNotice({
         tone: 'error',
@@ -134,7 +182,7 @@ export function Editor() {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="sticky top-0 z-20 flex flex-wrap items-center gap-2 border-b border-slate-200 bg-white px-3 py-2">
-        <Link to="/" className={btn.ghost} aria-label="Back to your books">
+        <Link to="/" onClick={backToLibrary} className={btn.ghost} aria-label="Back to your books">
           <span aria-hidden="true">←</span>
           <span className="hidden sm:inline">Library</span>
         </Link>
@@ -200,6 +248,7 @@ export function Editor() {
             bookId={bookId}
             loaded={loaded}
             preview={preview}
+            controlRef={canvas}
             onSaveState={setSaveState}
             onSaved={onSaved}
             onReload={() => {
@@ -235,6 +284,23 @@ export function Editor() {
         <p>
           Codex copies version {restoreTarget?.version} into a new version and opens it. Version {loaded.version} stays in
           the history, so you can switch back.
+        </p>
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        open={discardPrompt !== null}
+        title="Your latest changes are not saved"
+        tone="danger"
+        confirmLabel={discardPrompt?.reason === 'restore' ? 'Discard them and restore' : 'Discard them and leave'}
+        onCancel={() => discardPrompt?.resolve(false)}
+        onConfirm={() => discardPrompt?.resolve(true)}
+      >
+        <p>Codex could not save your latest changes. The message on the page says why.</p>
+        <p>
+          {discardPrompt?.reason === 'restore'
+            ? 'If you restore the version now, those changes are lost.'
+            : 'If you leave now, those changes are lost.'}{' '}
+          Cancel to stay and keep them.
         </p>
       </ConfirmDialog>
     </div>

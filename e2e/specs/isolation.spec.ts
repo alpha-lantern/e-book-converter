@@ -1,8 +1,8 @@
 /**
  * User B must never see user A's book.
  *
- * The API test runs now against the local stack (no editor needed): it checks
- * the RLS boundary the editor relies on. The UI test is fixme until the editor exists.
+ * The API test checks the RLS boundary the editor relies on; the UI test
+ * checks what the editor shows. Both run against the LOCAL stack only.
  */
 import { createBookApi, expect, signIn, test } from '../support/fixtures';
 import { signInApi, userHeaders } from '../support/local-stack';
@@ -24,11 +24,28 @@ test.describe('tenant isolation', () => {
     expect(asB.ok).toBe(true);
     expect(await asB.json()).toEqual([]);
 
-    // manifest_versions arrives with agent B's migration; until then the table is absent (404).
     const versions = await fetch(`${stack.url}/rest/v1/manifest_versions?book_id=eq.${book.id}&select=id`, {
       headers: userHeaders(stack, tokenB),
     });
-    if (versions.status !== 404) expect(await versions.json()).toEqual([]);
+    expect(versions.ok).toBe(true);
+    expect(await versions.json()).toEqual([]);
+
+    // B cannot save over A's book: same answer as a missing book.
+    const save = await fetch(`${stack.url}/rest/v1/rpc/save_manifest`, {
+      method: 'POST',
+      headers: { ...userHeaders(stack, tokenB), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ p_book_id: book.id, p_base_revision: 0, p_manifest: { version: '1.0', meta: { title: 'x' }, blocks: [] } }),
+    });
+    expect(save.ok).toBe(false);
+    expect(((await save.json()) as { message?: string }).message).toBe('not_found');
+
+    // B cannot list or delete A's images.
+    const images = await fetch(`${stack.url}/storage/v1/object/list/book_images`, {
+      method: 'POST',
+      headers: { ...userHeaders(stack, tokenB), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prefix: `${userA.id}/${book.id}`, limit: 100, offset: 0 }),
+    });
+    if (images.ok) expect(await images.json()).toEqual([]);
 
     // B cannot download A's source PDF (private bucket, owner folder only).
     const pdf = await fetch(`${stack.url}/storage/v1/object/authenticated/raw_pdfs/${book.storagePath}`, {
@@ -49,14 +66,14 @@ test.describe('tenant isolation', () => {
     expect(rpc.status).toBe(404);
   });
 
-  test.fixme('UI: user B does not see user A\'s book', async ({ page, stack, userA, userB }) => {
+  test('UI: user B does not see user A\'s book', async ({ page, stack, userA, userB }) => {
     const book = await createBookApi(stack, userA, 'E2E private book of A');
     await signIn(page, userB);
     await expect(page.getByText(book.title)).toHaveCount(0);
 
     // Direct link to A's book: the editor shows "not found", never the content.
-    // ASSUMPTION: the editor route is /books/<id> (agent C decides).
     await page.goto(`/books/${book.id}`);
-    await expect(page.getByText(/not found/i)).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Book not found' })).toBeVisible();
+    await expect(page.getByRole('article', { name: 'Book content' })).toHaveCount(0);
   });
 });

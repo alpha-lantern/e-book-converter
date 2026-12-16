@@ -89,6 +89,19 @@ export interface CanvasProps {
   onReload?(): void;
   /** Autosave debounce (ms). */
   autosaveDelayMs?: number;
+  /** Filled with a handle the shell uses before restoring a version or leaving. */
+  controlRef?: { current: CanvasControl | null };
+}
+
+/** What the editor shell may ask of the canvas's autosave. */
+export interface CanvasControl {
+  /** Saves pending changes and waits. True when nothing is left unsaved. */
+  settle(): Promise<boolean>;
+  hasUnsavedChanges(): boolean;
+  /** Drops pending changes and stops saving (the user chose to discard them). */
+  discard(): void;
+  /** The revision of the last successful save (or of the loaded version). */
+  revision(): number;
 }
 
 type FocusAt = 'wrapper' | 'start' | 'end' | number | [number, number];
@@ -236,8 +249,17 @@ export function Canvas(props: CanvasProps) {
       historyRef.current.present.blocks,
     );
     saver.current = s;
+    const control = propsRef.current.controlRef;
+    const handle: CanvasControl = {
+      settle: () => s.settle(),
+      hasUnsavedChanges: () => s.hasUnsavedChanges(),
+      discard: () => s.discard(),
+      revision: () => s.baseRevision,
+    };
+    if (control) control.current = handle;
     return () => {
       saver.current = null;
+      if (control && control.current === handle) control.current = null;
       // Leaving the editor: send what is pending, then stop.
       void s.flush().finally(() => s.dispose());
     };
@@ -252,6 +274,8 @@ export function Canvas(props: CanvasProps) {
       if (saver.current?.hasUnsavedChanges()) {
         void saver.current.flush();
         e.preventDefault();
+        // Older browsers show the prompt only when returnValue is set.
+        e.returnValue = '';
       }
     };
     window.addEventListener('beforeunload', onBeforeUnload);

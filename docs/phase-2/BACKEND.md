@@ -91,12 +91,18 @@ Calls without the right privilege (anon calling `save_manifest`, or a client cal
     - When `CODEX_REQUIRE_PAID_ENHANCER` is `true` and `CODEX_GEMINI_TIER` is not `paid`, the enhancer is skipped with a warning. The book still converts without it.
     - `GEMINI_API_KEY` (repo secret) is given only to the "Run Parser with AI enhancer" step, which runs only when enhancing.
 
-- **Deleting a book's images:**
-    - Before the editor deletes a book row, it removes `<owner>/<book>/` from `book_images` through the Storage API: `supabase.storage.from('book_images').remove([...paths])`. The paths come from `list()` over each `p<N>/` folder.
+- **Deleting a book** (`deleteBook` in `editor/src/data/supabase.ts`, mirrored by the mock):
+    1. Owner check: the books row must belong to the signed-in user (`not_found` otherwise).
+    2. Images: every object under `book_images/<owner>/<book>/` is listed through the Storage API (all `p<N>/` folders, nested folders, paginated by 1 000) and removed with `supabase.storage.from('book_images').remove([...paths])`, in batches of 1 000. The folder is listed again afterwards, because `remove()` skips objects it may not delete without reporting an error.
+    3. PDF: the object in `raw_pdfs` named by `books.original_pdf_url` is removed, if it lies in the owner's folder.
+    4. Only then is the books row deleted. `manifest_versions`, `codex_manifests` and the other child rows cascade.
+    - **Partial failure:** if listing or removing any file fails, or anything is left, the row is **not** deleted. The editor shows a retryable error ("Codex could not remove all of this book's files, so the book was kept. Try deleting it again."). Some images may already be gone, so the book can show missing images until it is deleted for good. A retry picks up what is left.
     - Always delete through the Storage API. Supabase Storage refuses plain SQL deletes on `storage.objects` (trigger `protect_objects_delete`, unless `storage.allow_delete_query` is set). Removing the rows that way would also leave the files behind in the underlying object store.
-    - Deleting a book row does not remove its images.
+    - **Not covered:** a book deleted while its parse is still running. The parser can upload images after the editor listed the folder; `record_parse_version` then fails with `not_found` and those images stay orphaned. A server-side sweep (service_role) is the fix; see "Known gaps".
 
 ## Known gaps (accepted)
+
+- **Images orphaned by a delete during a parse** (see "Deleting a book" above). Needs a service_role sweep of `book_images/<owner>/<book>/` folders whose book no longer exists, for example at the end of `sync_manifest.py` when `record_parse_version` reports `not_found`.
 
 - **Published books lose their images in the dynamic reader until Phase 3.**
     - `codex_manifests` now holds relative srcs, and the files live in the private `book_images` bucket.
