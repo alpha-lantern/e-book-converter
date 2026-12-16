@@ -124,6 +124,15 @@ _CAPTION_RE = re.compile(
     r"plate|l[aá]mina|mapa|map|esquema|exhibit)\s*\.?\s*[\dIVXivx]+",
     re.IGNORECASE)
 _WS_RE = re.compile(r"\s+")
+# OCR pages: what a printed bullet may come back as. Letters need more evidence (see
+# ``_raw_markers``): "e" and "o" are also Spanish words.
+_OCR_BULLET_GLYPHS = frozenset("•◦▪■●○‣·∙*«»+©®°º¢¤@-–—~=>")
+_OCR_BULLET_LETTERS = frozenset("oOeécC0")
+_OCR_BULLET_RE = re.compile(r"^\s*(\S{1,2})\s+")
+_OCR_STRAY_RE = re.compile(r"(?:[—–\-~=·.,'`|]{1,2}\s+|[.,·'`](?=\w))")
+_OCR_LETTER_GAP_EM = 0.6     # OCR letter-like bullet: wider gap to the text than a word space
+_OCR_GLYPH_GAP_EM = 0.3      # OCR symbol-like bullet look-alike: at least a word space
+_OCR_LEVEL_TOL = 0.10        # OCR heading sizes within 10% are one heading level
 
 
 def _collapse(text: str) -> str:
@@ -193,6 +202,8 @@ class _L:
     text_x: float = 0.0
     is_list: bool = False
     tabular: bool = False          # looks like a table row (cells far apart / row-mates)
+    ocr: bool = False              # the line's page was read with OCR (Page.text_source)
+    marker_gap: float = 0.0        # OCR bullet look-alikes: white space between marker and text
     # heading run
     run_id: Optional[int] = None
     run_sig: str = ""
@@ -222,7 +233,7 @@ class _L:
         return _collapse(line_to_markdown(line))
 
 
-def _make_l(idx: int, it: ReadingItem) -> _L:
+def _make_l(idx: int, it: ReadingItem, ocr: bool = False) -> _L:
     line = it.line
     assert line is not None
     total = sum(len(s.text.strip()) for s in line.spans)
@@ -230,7 +241,7 @@ def _make_l(idx: int, it: ReadingItem) -> _L:
     return _L(idx=idx, page=it.page_index, region=it.region_id, column=it.column,
               ncols=it.column_count, role=getattr(it, "region_role", "main") or "main",
               spans=list(line.spans), bbox=line.bbox, size=line.size, bold=line.is_bold,
-              italic=total > 0 and italic / total >= 0.9)
+              italic=total > 0 and italic / total >= 0.9, ocr=ocr)
 
 
 def _drop_chars(spans: list[Span], n: int) -> list[Span]:
@@ -311,24 +322,52 @@ def _parse_marker(text: str) -> Optional[tuple[str, frozenset, bool, int]]:
     return None
 
 
-def _is_marker_only(text: str) -> bool:
+def _parse_ocr_bullet(text: str) -> Optional[tuple[str, int, bool]]:
+    """OCR pages: a bullet that OCR misread ("e", "o", "©", "«", "*", ...), possibly followed
+    by a second stray glyph ("- —") or glued punctuation (". Order").
+
+    Returns (marker, chars_to_drop, letter_like) or None. Only the shape of the line start is
+    checked here; ``_mark_lists`` decides from the geometry whether it really is a bullet.
+    """
+    m = _OCR_BULLET_RE.match(text)
+    if not m:
+        return None
+    tok = m.group(1)
+    if not all(c in _OCR_BULLET_GLYPHS or c in _OCR_BULLET_LETTERS for c in tok):
+        return None
+    if tok[0].isdigit() and len(tok) > 1:
+        return None
+    drop = m.end()
+    m2 = _OCR_STRAY_RE.match(text, drop)
+    if m2:
+        drop = m2.end()
+    if not text[drop:].strip():
+        return None
+    letter = any(c in _OCR_BULLET_LETTERS for c in tok)
+    marker = tok if tok in ("-", "–", "*", "+", "•", "◦", "▪", "■", "●", "○") else "•"
+    return marker, drop, letter
+
+
+def _is_marker_only(text: str, ocr: bool = False) -> bool:
     t = text.strip()
     if not t:
         return False
     p = _parse_marker(t)
-    return p is not None and not t[p[3]:].strip()
+    if p is not None and not t[p[3]:].strip():
+        return True
+    return ocr and 0 < len(t) <= 2 and all(c in _OCR_BULLET_GLYPHS or c in _OCR_BULLET_LETTERS for c in t)
 
 
 # --------------------------------------------------------------------------- preparation
 
-def _prepare(items: list[ReadingItem], body: float) -> list:
+def _prepare(items: list[ReadingItem], body: float, ocr_pages: frozenset = frozenset()) -> list:
     """Return the sequence of _L lines and image ReadingItems with markers / drop caps attached."""
     seq: list = []
     for it in items:
         if it.kind == "image" and it.image is not None:
             seq.append(it)
         elif it.line is not None and it.line.text.strip():
-            seq.append(_make_l(0, it))
+            seq.append(_make_l(0, it, it.page_index in ocr_pages))
 
     consumed: set[int] = set()
 
@@ -342,10 +381,10 @@ def _prepare(items: list[ReadingItem], body: float) -> list:
             continue
         text = L.text.strip()
         # ---- marker drawn as a separate text object
-        if _is_marker_only(text):
+        if _is_marker_only(text, L.ocr):
             best = None
             for j, M in neighbours(i):
-                if M.page != L.page or _is_marker_only(M.text):
+                if M.page != L.page or _is_marker_only(M.text, M.ocr):
                     continue
                 same_row = abs(M.bbox.cy - L.bbox.cy) < 0.5 * max(L.size, M.size)
                 gap = M.x0 - L.x1
@@ -361,9 +400,14 @@ def _prepare(items: list[ReadingItem], body: float) -> list:
             if best is not None:
                 _, j, M = best
                 p = _parse_marker(text)
-                assert p is not None
-                M.marker, M.marker_family, M.marker_x = p[0], p[1], L.x0
-                M.marker_strong = True
+                if p is not None:
+                    M.marker, M.marker_family, M.marker_x = p[0], p[1], L.x0
+                    M.marker_strong = True
+                else:   # OCR look-alike: a bullet only if the list geometry confirms it
+                    M.marker, M.marker_family, M.marker_x = "•", frozenset({"bocr"}), L.x0
+                    M.marker_gap = M.x0 - L.x1
+                if L.ocr and M.ocr and M.marker_family and next(iter(M.marker_family))[0] == "b":
+                    M.marker_family = frozenset({"bocr"})
                 M.text_x = M.x0
                 consumed.add(i)
             continue
@@ -567,7 +611,7 @@ def _valid_run(run: list[_L], sig: str, prev: Optional[_L], nxt: Optional[_L], s
     if words > 25 or _heading_terminal(run[-1].text):
         return False
     if sig == "large":
-        return True
+        return not run[0].ocr or _ocr_heading_ok(run, prev, st)
     first, last = run[0], run[-1]
     if len(run) > 3:
         return False
@@ -603,16 +647,74 @@ def _valid_run(run: list[_L], sig: str, prev: Optional[_L], nxt: Optional[_L], s
     return True
 
 
+def _ocr_heading_ok(run: list[_L], prev: Optional[_L], st: _Stats) -> bool:
+    """Extra evidence for a large-type heading on an OCR page, where sizes are measured
+    from the scan: a line that continues a sentence or a list item is not a heading."""
+    first = run[0]
+    if _starts_lower(first.text):
+        return False
+    if prev is None or not _same_flow(prev, first) or _big_gap(st, prev, first) or prev.run_id is not None:
+        return True
+    if prev.marker and first.x0 >= prev.text_x - 0.5 * first.size:
+        return False          # wrapped line of a list item
+    return _terminal(prev.text)
+
+
 # --------------------------------------------------------------------------- lists
+
+def _ocr_marker(L: _L) -> Optional[tuple[str, frozenset, bool, int]]:
+    """Bullet candidate of an OCR line: any bullet glyph or look-alike, one shared family.
+
+    Symbol look-alikes need at least a word space after them, letters ("e", "o") a gap
+    clearly wider than a word space, measured on the scan's word boxes.
+    """
+    p = _parse_marker(L.text)
+    if p is not None and not any(f[0] == "b" for f in p[1]):
+        return p                                   # numbered / lettered / emoji: as usual
+    q = _parse_ocr_bullet(L.text)
+    if q is None:
+        if p is not None:
+            return p[0], frozenset({"bocr"}), p[2], p[3]
+        return None
+    marker, drop, letter = q
+    # OCR spans are words with their own boxes. The gap is the white space between the
+    # marker and the text, not counting a stray second glyph ("* — Cambia", "e = 250").
+    pos, tok_x1, text_x0, stray = 0, None, None, 0.0
+    for sp in L.spans:
+        end = pos + len(sp.text)
+        if sp.text.strip():
+            if pos < drop and not L.text[drop:end].strip():
+                if tok_x1 is None:
+                    tok_x1 = sp.bbox.x1
+                else:
+                    stray += sp.bbox.width
+            elif text_x0 is None:
+                text_x0 = sp.bbox.x0
+        pos = end
+    if tok_x1 is None or text_x0 is None:
+        return None
+    gap = text_x0 - tok_x1 - stray
+    need = _OCR_LETTER_GAP_EM if letter else _OCR_GLYPH_GAP_EM
+    strong = p is not None and p[2]
+    if gap < need * L.size and not strong:
+        return None
+    L.marker_gap = gap
+    return marker, frozenset({"bocr"}), strong, drop
+
 
 def _raw_markers(seq: list) -> None:
     """Parse list-marker candidates (confirmation happens in _mark_lists)."""
     for L in (e for e in seq if isinstance(e, _L)):
         if L.marker:      # attached from a separate marker object
             continue
-        p = _parse_marker(L.text)
-        if p is None or not L.text.strip()[len(p[0]):].strip():
-            continue
+        if L.ocr:
+            p = _ocr_marker(L)
+            if p is None or not L.text[p[3]:].strip():
+                continue
+        else:
+            p = _parse_marker(L.text)
+            if p is None or not L.text.strip()[len(p[0]):].strip():
+                continue
         marker, fam, strong, drop = p
         L.marker, L.marker_family, L.marker_strong = marker, fam, strong
         L.marker_x = L.x0
@@ -856,10 +958,14 @@ def _assign_levels(blocks: list[_B]) -> None:
     if not heads:
         return
     sizes = sorted({round(b.first.size * 2) / 2 for b in heads}, reverse=True)
+    ocr_sizes = {round(b.first.size * 2) / 2 for b in heads if b.first.ocr}
     clusters: dict[float, int] = {}
     c = 0
     for k, s in enumerate(sizes):
-        if k and sizes[k - 1] - s > 0.75:
+        # OCR'd sizes are measured from the scan: one heading style may come out a few
+        # percent apart, so they cluster with a relative tolerance.
+        tol = max(0.75, _OCR_LEVEL_TOL * s) if s in ocr_sizes and sizes[k - 1] in ocr_sizes else 0.75
+        if k and sizes[k - 1] - s > tol:
             c += 1
         clusters[s] = c
     keys = sorted({(clusters[round(b.first.size * 2) / 2], not b.first.bold, not _is_caps(b.text)) for b in heads})
@@ -968,7 +1074,8 @@ def _assign_captions(blocks: list[_B], st: _Stats) -> list[_B]:
 
 def build_blocks(items: list[ReadingItem], doc: Document) -> list[StructBlock]:
     body = _body_size(items)
-    seq = _prepare(items, body)
+    ocr_pages = frozenset(p.index for p in doc.pages if p.text_source == "ocr")
+    seq = _prepare(items, body, ocr_pages)
     st = _stats(seq, body)
     _raw_markers(seq)
     _mark_headings(seq, st)

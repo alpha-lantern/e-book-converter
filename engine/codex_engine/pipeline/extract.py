@@ -53,11 +53,13 @@ import bisect
 import hashlib
 import io
 import itertools
+import math
 import os
 import re
 import time
 import unicodedata
 from dataclasses import dataclass, field
+from statistics import median
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -78,6 +80,8 @@ _SPACE_GAP_EM = 0.15       # gap between spans that means a missing word space
 _DROP_CAP_RATIO = 1.8      # drop cap: font size at least this times the text it starts
 _DROP_CAP_GAP_EM = 1.5     # max gap between a drop cap and its line (em of the line)
 _DUP_TOL_EM = 0.25         # identical text closer than this is a duplicate draw
+# OCR only: characters a scanned bullet is commonly read as (on top of real bullet glyphs).
+_OCR_BULLET_LOOKALIKES = frozenset("•·∙◦●○▪■*«»+©®°º¢¤@oOeécC0")
 
 # Images
 _MIN_IMAGE_PX = 24             # either side smaller -> decoration / spacer
@@ -329,8 +333,18 @@ def _vis_size(runs: list[_Run], fallback: float) -> float:
     return max(sizes) if sizes else fallback
 
 
-def _same_line(a: _Frag, b: _Frag) -> bool:
-    """True when ``b`` continues ``a`` on the same visual line (``b`` to the right of ``a``)."""
+def _is_ocr_bullet(text: str) -> bool:
+    """OCR only: a 1-2 character fragment that may be a misread bullet ("e", "o", "©", "«")."""
+    t = text.strip()
+    return 0 < len(t) <= 2 and all(c in _OCR_BULLET_LOOKALIKES for c in t)
+
+
+def _same_line(a: _Frag, b: _Frag, ocr: bool = False) -> bool:
+    """True when ``b`` continues ``a`` on the same visual line (``b`` to the right of ``a``).
+
+    ``ocr``: the fragments come from OCR, where a bullet may be read as a letter ("e", "o"):
+    such a fragment gets the list-marker gap too.
+    """
     if not (a.horizontal and b.horizontal) or a.rtl or b.rtl:
         return False
     sa, sb = a.size, b.size
@@ -341,7 +355,8 @@ def _same_line(a: _Frag, b: _Frag) -> bool:
     if big >= _DROP_CAP_RATIO * small and _is_cap_text(a.text if sa > sb else b.text):
         return False  # drop / raised initial: handled by _attach_drop_caps
     if abs(a.baseline - b.baseline) <= _BASELINE_TOL_EM * small:
-        limit = (_MARKER_GAP_EM if _is_marker(a.text) else _MERGE_GAP_EM) * small
+        marker = _is_marker(a.text) or (ocr and _is_ocr_bullet(a.text))
+        limit = (_MARKER_GAP_EM if marker else _MERGE_GAP_EM) * small
         return gap <= limit
     # Super/subscript at the junction: the smaller edge run sits inside the other's extent.
     ra, rb = a.runs[-1], b.runs[0]
@@ -387,7 +402,7 @@ def _dedupe(frags: list[_Frag]) -> list[_Frag]:
     return out
 
 
-def _chain_fragments(frags: list[_Frag]) -> list[list[_Frag]]:
+def _chain_fragments(frags: list[_Frag], ocr: bool = False) -> list[list[_Frag]]:
     """Group fragments into visual lines (left-to-right chains)."""
     by_x = sorted(range(len(frags)), key=lambda i: (frags[i].bbox.x0, frags[i].baseline))
     by_cy = sorted(range(len(frags)), key=lambda i: frags[i].bbox.cy)
@@ -407,7 +422,7 @@ def _chain_fragments(frags: list[_Frag]) -> list[list[_Frag]]:
             a = frags[i]
             if a.bbox.x0 >= b.bbox.x0 or abs(a.bbox.cy - b.bbox.cy) > 2 * max(a.size, b.size):
                 continue
-            if not _same_line(a, b):
+            if not _same_line(a, b, ocr):
                 continue
             key = (abs(a.baseline - b.baseline), b.bbox.x0 - a.bbox.x1)
             if best_key is None or key < best_key:
@@ -497,9 +512,9 @@ def _line_from_chain(chain: list[_Frag], page_index: int) -> Optional[Line]:
     return Line(spans=spans, bbox=bbox, page_index=page_index)
 
 
-def _build_lines(frags: list[_Frag], page_index: int) -> list[Line]:
+def _build_lines(frags: list[_Frag], page_index: int, ocr: bool = False) -> list[Line]:
     frags = _dedupe(frags)
-    chains = _attach_drop_caps(_chain_fragments(frags))
+    chains = _attach_drop_caps(_chain_fragments(frags, ocr))
     chains.sort(key=lambda ch: min(f.order for f in ch))
     lines = [_line_from_chain(ch, page_index) for ch in chains]
     return [ln for ln in lines if ln is not None]
@@ -691,18 +706,665 @@ def _plain_span(s: Span) -> Span:
     return Span(text=s.text, bbox=s.bbox, size=s.size, font="", bold=False, italic=False, color=None)
 
 
+# --------------------------------------------------------------------------- OCR geometry
+#
+# What Tesseract (through MuPDF) reports is good text but rough geometry: every word box
+# is as tall as its whole text line (tilted lines of a skewed scan get tall boxes), the
+# font size of a word is fitted to its width (a short word like "it" or "A" can be off by
+# 30%), and characters are spread evenly over the word box. Tesseract also sometimes
+# reads two words as one ("250g" for "250 g") when the printed space is narrow.
+#
+# ``_refine_ocr_raw`` therefore re-measures every word on a grey render of the page
+# (same DPI as the OCR) before the line builder runs:
+#
+# * Ink extent: the word's rows and columns with ink. Rows: the longest run of inked rows
+#   inside the word box, so a neighbouring line's descenders or ascenders reaching into a
+#   tall box are ignored.
+# * Font size from ink height, by the glyphs the word contains: ascender/capital/digit +
+#   descender ~ 0.92 em, only one of the two ~ 0.70 em, x-height letters only ~ 0.49 em
+#   (typical of book faces). A line's size is the weighted median over its words
+#   (weights favour the more reliable classes), and every word of the line gets it:
+#   OCR can't tell sizes apart within a line.
+# * Baseline per word (bottom of the ink, raised by the descender depth when the word has
+#   descenders) and a uniform box: baseline - 0.80 em .. baseline + 0.22 em, so that
+#   vertical white space between lines means the same on every OCR'd page.
+# * Missing word spaces: a blank column run inside a word at least
+#   max(0.12 em, 0.6 x the line's median word gap, 1.6 x the line's 75th-percentile
+#   letter gap) wide is a word space Tesseract missed (0.3 em between two digits). The
+#   space goes between the characters nearest to the gap (Helvetica widths as a proxy
+#   for the glyph widths, a digit/letter boundary next to it preferred), never before
+#   closing punctuation or after an opening bracket.
+# * A line without letters or digits (typically a bullet that Tesseract put in a line
+#   of its own) takes the size and baseline of the text line on the same row.
+#
+# Anything that can't be measured (render failure, rotated page, no ink in the box)
+# keeps Tesseract's geometry. ``_snap_ocr_sizes`` then merges near-equal OCR line sizes
+# across the document (see there).
+
+_INK_LEVEL = 150                # grey level below which a pixel counts as ink
+_NONZERO_LUT = [0] + [255] * 255
+_EM_CAP = 0.69                  # glyph tops above the baseline, in em (typical book faces)
+_EM_ASC = 0.71
+_EM_T = 0.60
+_EM_X = 0.48
+_EM_TALL_TOP = 0.73
+_EM_DOT = 0.69                  # top of the dot of i / j
+_EM_DESC = 0.21                 # descender depth below the baseline
+_EM_BOX_TOP, _EM_BOX_BOTTOM = 0.80, 0.22
+_OCR_MIN_SPACE_EM = 0.12
+_OCR_DIGIT_SPACE_EM = 0.30
+_OCR_SPACE_OF_WORD_GAP = 0.6
+_OCR_SPACE_OF_LETTER_GAP = 1.6
+_OCR_LINE_SPLIT_EM = 1.5       # a gap this wide inside a Tesseract line is a gutter, not a space
+_OCR_GUTTER_MIN_EM = 0.8        # a narrower gap is a gutter when the page is blank above and
+_OCR_GUTTER_REACH_EM = 3.0      # below it, this far (em) from the line
+_OCR_OVERLAP_SHARE = 0.7       # a line this much inside a longer one is a double reading
+_OCR_DUST_MAX_CHARS = 3         # a line this short ...
+_OCR_DUST_SIZE_RATIO = 0.5      # ... and smaller than this x the page's typical size is dust
+_TALL_SYMBOLS = frozenset("()[]{}|/\\")
+_NO_SPACE_BEFORE = frozenset(".,;:!?)]}%»”’'\"")
+_NO_SPACE_AFTER = frozenset("([{«“‘¿¡$€£")
+_HELV: Optional[fitz.Font] = None
+_HELV_WIDTHS: dict[str, float] = {}
+
+
+def _helv_width(c: str) -> float:
+    global _HELV
+    w = _HELV_WIDTHS.get(c)
+    if w is None:
+        try:
+            if _HELV is None:
+                _HELV = fitz.Font("helv")
+            w = _HELV.text_length(c, fontsize=1.0) or 0.5
+        except Exception:
+            w = 0.5
+        _HELV_WIDTHS[c] = w = max(0.2, w)
+    return w
+
+
+def _glyph_extent(c: str) -> Optional[tuple[float, float]]:
+    """(top, bottom) of a character's ink relative to the baseline, in em, for a typical
+    book face; None for characters that say nothing reliable (accents, symbols)."""
+    if c in _TALL_SYMBOLS:
+        return _EM_TALL_TOP, -_EM_DESC
+    if c in ",;":
+        return None
+    if not c.isalnum():
+        return None
+    if c.isdigit() or c.isupper():
+        return _EM_CAP, 0.0
+    if not c.isascii():
+        return None                  # accented letters: the accent may or may not join the ink
+    if c in "bdfhkl":
+        return _EM_ASC, 0.0
+    if c == "t":
+        return _EM_T, 0.0
+    if c in "gpqy":
+        return _EM_X, -_EM_DESC
+    if c.isalpha():
+        return _EM_X, 0.0            # i/j: see _word_metrics
+    return None
+
+
+def _word_metrics(word: str) -> Optional[tuple[float, float, float]]:
+    """(ink height in em, descender depth in em, reliability weight) of a word, or None."""
+    ext = [e for e in (_glyph_extent(c) for c in word) if e is not None]
+    if not ext or any(not c.isascii() and c.isalpha() for c in word) or any(c in ",;" for c in word):
+        if not ext:
+            return None
+        weight_scale = 0.2       # accent or comma: the measured ink may reach past the letters
+    else:
+        weight_scale = 1.0
+    top = max(t for t, _ in ext)
+    if any(c in "ij" for c in word) and top >= _EM_T:
+        # The dot of i/j is detached, but taller letters in the word bridge the rows
+        # between dot and stem, so the measured ink reaches the top of the dot.
+        top = max(top, _EM_DOT)
+    bottom = min(b for _, b in ext)
+    if "j" in word:
+        bottom = min(bottom, -_EM_DESC)
+    em = top - bottom
+    weight = (3.0 if top >= _EM_ASC - 0.05 and bottom < 0 else 2.0 if top >= _EM_CAP - 0.05
+              else 1.0 if bottom < 0 else 0.3)
+    return em, -bottom, weight * weight_scale * len(ext)
+
+
+def _runs(flags: list[bool], value: bool = True) -> list[tuple[int, int]]:
+    """[start, end) runs of ``value`` in ``flags``."""
+    out: list[tuple[int, int]] = []
+    start = None
+    for i, f in enumerate(flags):
+        if f == value and start is None:
+            start = i
+        elif f != value and start is not None:
+            out.append((start, i))
+            start = None
+    if start is not None:
+        out.append((start, len(flags)))
+    return out
+
+
+def _weighted_median(pairs: list[tuple[float, float]]) -> float:
+    pairs = sorted(pairs)
+    total = sum(w for _, w in pairs)
+    acc = 0.0
+    for v, w in pairs:
+        acc += w
+        if acc >= total / 2:
+            return v
+    return pairs[-1][0]
+
+
+@dataclass
+class _WordInk:
+    left: float
+    right: float
+    top: float
+    bottom: float
+    gaps: list[tuple[float, float]]    # blank column runs between left and right (page x)
+
+
+class _OcrRaster:
+    """Binary ink image of a page (ink = 255) in page coordinates scaled by (sx, sy)."""
+
+    def __init__(self, ink: Image.Image, sx: float, sy: float):
+        self.ink, self.sx, self.sy = ink, sx, sy
+
+    @classmethod
+    def of(cls, page: fitz.Page, dpi: int) -> "Optional[_OcrRaster]":
+        try:
+            if page.rotation % 360:
+                return None
+            pix = page.get_pixmap(dpi=_ocr_dpi(page, dpi), colorspace=fitz.csGRAY, alpha=False)
+            img = Image.frombytes("L", (pix.width, pix.height), pix.samples)
+            ink = img.point([255 if v < _INK_LEVEL else 0 for v in range(256)])
+            return cls(ink, pix.width / page.rect.width, pix.height / page.rect.height)
+        except Exception:   # render failure: keep Tesseract's geometry
+            return None
+
+    def blank(self, x0: float, y0: float, x1: float, y1: float) -> bool:
+        """No ink at all in the page rectangle (clipped to the page)."""
+        W, H = self.ink.size
+        px0, px1 = max(0, int(x0 * self.sx)), min(W, int(math.ceil(x1 * self.sx)))
+        py0, py1 = max(0, int(y0 * self.sy)), min(H, int(math.ceil(y1 * self.sy)))
+        if px1 <= px0 or py1 <= py0:
+            return False
+        return self.ink.crop((px0, py0, px1, py1)).getbbox() is None
+
+    @staticmethod
+    def _profile(img: Image.Image, rows: bool) -> list[bool]:
+        """Rows (or columns) of ``img`` that contain at least one ink pixel."""
+        while (img.width if rows else img.height) > 1:
+            n = img.width if rows else img.height
+            k = min(8, n)
+            img = img.reduce((k, 1) if rows else (1, k)).point(_NONZERO_LUT)
+        return [b > 0 for b in img.tobytes()]
+
+    def _crop(self, x0: float, y0: float, x1: float, y1: float):
+        W, H = self.ink.size
+        px0, px1 = max(0, int(x0 * self.sx) - 1), min(W, int(math.ceil(x1 * self.sx)) + 1)
+        py0, py1 = max(0, int(y0 * self.sy)), min(H, int(math.ceil(y1 * self.sy)))
+        if px1 - px0 < 2 or py1 - py0 < 2:
+            return None
+        crop = self.ink.crop((px0, py0, px1, py1))
+        runs = _runs(self._profile(crop, rows=True))
+        merged: list[list[int]] = []
+        for a, b in runs:
+            if merged and a - merged[-1][1] <= 1:      # single blank row: anti-aliasing, not a gap
+                merged[-1][1] = b
+            else:
+                merged.append([a, b])
+        return px0, py0, crop, merged
+
+    def row_runs(self, x0: float, y0: float, x1: float, y1: float) -> list[tuple[float, float]]:
+        """Vertical runs of inked rows in the box, as (top, bottom) page coordinates."""
+        c = self._crop(x0, y0, x1, y1)
+        if c is None:
+            return []
+        _, py0, _, merged = c
+        return [((py0 + a) / self.sy, (py0 + b) / self.sy) for a, b in merged]
+
+    def word(self, x0: float, y0: float, x1: float, y1: float,
+             centre: Optional[float] = None) -> Optional[_WordInk]:
+        """Ink of the word in the box: the run of inked rows nearest ``centre`` (the line's
+        text band) or, without it, the tallest run; then its columns."""
+        c = self._crop(x0, y0, x1, y1)
+        if c is None or not c[3]:
+            return None
+        px0, py0, crop, merged = c
+        if centre is None:
+            r0, r1 = max(merged, key=lambda r: (r[1] - r[0], -abs((r[0] + r[1]) / 2 - crop.height / 2)))
+        else:
+            cy = centre * self.sy - py0
+            r0, r1 = min(merged, key=lambda r: (0 if r[0] <= cy <= r[1] else min(abs(r[0] - cy), abs(r[1] - cy)),
+                                                -(r[1] - r[0])))
+        band = crop.crop((0, r0, crop.width, r1))
+        segs = _runs(self._profile(band, rows=False))
+        if not segs:
+            return None
+
+        def speck(seg: tuple[int, int]) -> bool:
+            """A dust speck at the word's edge: an ink segment much shorter than the text."""
+            rows_ = [i for i, v in enumerate(self._profile(band.crop((seg[0], 0, seg[1], band.height)), rows=True)) if v]
+            return not rows_ or rows_[-1] + 1 - rows_[0] < 0.3 * band.height
+        while len(segs) > 1 and speck(segs[0]):
+            segs.pop(0)
+        while len(segs) > 1 and speck(segs[-1]):
+            segs.pop()
+        c0, c1 = segs[0][0], segs[-1][1]
+        gaps = [((px0 + a[1]) / self.sx, (px0 + b[0]) / self.sx) for a, b in zip(segs, segs[1:])]
+        if c0 > 0 or c1 < band.width:   # rows of the trimmed ink only
+            rows_ = [i for i, v in enumerate(self._profile(band.crop((c0, 0, c1, band.height)), rows=True)) if v]
+            if rows_:
+                r0, r1 = r0 + rows_[0], r0 + rows_[-1] + 1
+        return _WordInk(left=(px0 + c0) / self.sx, right=(px0 + c1) / self.sx,
+                        top=(py0 + r0) / self.sy, bottom=(py0 + r1) / self.sy, gaps=gaps)
+
+
+@dataclass
+class _OcrWord:
+    chars: list[dict]
+    x0: float
+    x1: float
+    ink: Optional[_WordInk] = None
+    src: int = 0                       # Tesseract line it came from
+
+    @property
+    def text(self) -> str:
+        return "".join(ch.get("c", "") for ch in self.chars)
+
+
+def _split_at(word: _OcrWord, gap_index: int) -> Optional[int]:
+    """Character index where a space belongs for the word's blank gap ``gap_index``.
+
+    When the word's ink falls into exactly one piece per character, the gap sits after
+    character ``gap_index``. Otherwise the gap position is mapped through Helvetica
+    widths, a stand-in for the unknown font.
+    """
+    text = word.text
+    if len(text) < 2 or word.ink is None:
+        return None
+    gaps = word.ink.gaps
+    exact = len(gaps) + 1 == len(text)
+    if exact:
+        k = gap_index + 1
+    else:
+        gx = (gaps[gap_index][0] + gaps[gap_index][1]) / 2
+        left, right = word.ink.left, word.ink.right
+        widths = [_helv_width(c) for c in text]
+        total = sum(widths)
+        acc, best = 0.0, None
+        for k in range(1, len(text)):
+            acc += widths[k - 1]
+            d = abs(left + (right - left) * acc / total - gx)
+            if best is None or d < best[0]:
+                best = (d, k)
+        k = best[1]
+
+    def kind(c: str) -> str:
+        return "d" if c.isdigit() else ("l" if c.isalpha() else "o")
+
+    def boundary(i: int) -> bool:
+        return 1 <= i < len(text) and kind(text[i - 1]) != kind(text[i]) and "o" not in (kind(text[i - 1]), kind(text[i]))
+    if not exact and not boundary(k):
+        for k2 in (k - 1, k + 1):
+            if boundary(k2):
+                k = k2
+                break
+    if text[k] in _NO_SPACE_BEFORE or text[k - 1] in _NO_SPACE_AFTER:
+        return None
+    return k
+
+
+def _line_words(chars: list[dict]) -> list[_OcrWord]:
+    words: list[_OcrWord] = []
+    cur: list[dict] = []
+    for ch in chars:
+        if ch.get("c", "").isspace():
+            if cur:
+                words.append(cur)
+                cur = []
+        else:
+            cur.append(ch)
+    if cur:
+        words.append(cur)
+    return [_OcrWord(chars=w, x0=min(c["bbox"][0] for c in w), x1=max(c["bbox"][2] for c in w)) for w in words]
+
+
+def _space_threshold(words: list[_OcrWord], size: float) -> float:
+    """Narrowest blank gap that is a word space on this line (see the notes above)."""
+    measured = [w for w in words if w.ink is not None]
+    word_gaps = [b.ink.left - a.ink.right for a, b in zip(measured, measured[1:]) if b.ink.left > a.ink.right]
+    letter_gaps = sorted(g1 - g0 for w in measured for g0, g1 in w.ink.gaps)
+    thr = _OCR_MIN_SPACE_EM * size
+    if word_gaps:
+        thr = max(thr, _OCR_SPACE_OF_WORD_GAP * median(word_gaps))
+    else:
+        thr = max(thr, 0.25 * size)
+    if letter_gaps:
+        thr = max(thr, _OCR_SPACE_OF_LETTER_GAP * letter_gaps[int(0.75 * (len(letter_gaps) - 1))])
+    return thr
+
+
+def _split_words(words: list[_OcrWord], size: float, thr: float) -> list[_OcrWord]:
+    """Split words at blank gaps of at least ``thr``: word spaces Tesseract missed."""
+    out: list[_OcrWord] = []
+    for w in words:
+        if w.ink is None or not w.ink.gaps:
+            out.append(w)
+            continue
+        cuts: list[tuple[int, float, float]] = []
+        for gi, (g0, g1) in enumerate(w.ink.gaps):
+            if g1 - g0 < thr:
+                continue
+            k = _split_at(w, gi)
+            if k is None:
+                continue
+            text = w.text
+            if text[k - 1].isdigit() and text[k].isdigit() and g1 - g0 < _OCR_DIGIT_SPACE_EM * size:
+                continue
+            if not cuts or k > cuts[-1][0]:
+                cuts.append((k, g0, g1))
+        if not cuts:
+            out.append(w)
+            continue
+        start, x_start = 0, w.ink.left
+        for k, g0, g1 in cuts + [(len(w.chars), w.ink.right, w.ink.right)]:
+            piece = w.chars[start:k]
+            ink = _WordInk(left=x_start, right=g0, top=w.ink.top, bottom=w.ink.bottom, gaps=[])
+            out.append(_OcrWord(chars=piece, x0=x_start, x1=g0, ink=ink, src=w.src))
+            start, x_start = k, g1
+    return out
+
+
+def _word_size(w: _OcrWord, skew: float = 0.0) -> Optional[tuple[float, float]]:
+    """(size estimate, weight) of a measured word, from its ink height and glyphs.
+
+    ``skew``: |slope| of the page's text lines; the tilt adds width x skew to the height.
+    """
+    m = _word_metrics(w.text)
+    if w.ink is None or m is None:
+        return None
+    h = w.ink.bottom - w.ink.top
+    h = max(0.6 * h, h - (w.ink.right - w.ink.left) * skew)
+    if h <= 0:
+        return None
+    return h / m[0], m[2]
+
+
+def _word_baseline(w: _OcrWord, size: float) -> Optional[float]:
+    m = _word_metrics(w.text)
+    if w.ink is None or m is None:
+        return None
+    return w.ink.bottom - m[1] * size
+
+
+def _rebuild_line(rline: dict, words: list[_OcrWord], size: float, baseline: float,
+                  space: Optional[float] = None) -> dict:
+    """A rawdict line with one span per word and one per word space, uniform geometry
+    (word spans keep the word's ink box, so later stages can measure gaps between words)."""
+    y0, y1 = baseline - _EM_BOX_TOP * size, baseline + _EM_BOX_BOTTOM * size
+    spans: list[dict] = []
+    prev_x1: Optional[float] = None
+    prev_src: Optional[int] = None
+    for w in words:
+        wb = _word_baseline(w, size)
+        if wb is None or abs(wb - baseline) > 0.35 * size:
+            wb = baseline
+        wy0, wy1 = wb - _EM_BOX_TOP * size, wb + _EM_BOX_BOTTOM * size
+        left = w.ink.left if w.ink else w.x0
+        right = w.ink.right if w.ink else w.x1
+        chars: list[dict] = []
+        # Tesseract's words are separate words; pieces of different Tesseract lines
+        # joined on one row get a space only when they are a word space (``space``) apart.
+        if prev_x1 is not None and (w.src == prev_src or left - prev_x1 >= (space or _SPACE_GAP_EM * size)):
+            spans.append({"size": size, "flags": 0, "char_flags": 0, "font": "", "color": None,
+                          "bbox": (prev_x1, wy0, left, wy1), "origin": (prev_x1, wb),
+                          "chars": [{"c": " ", "bbox": (prev_x1, wy0, left, wy1), "origin": (prev_x1, wb)}]})
+        text = w.text
+        widths = [_helv_width(c) for c in text]
+        total = sum(widths) or 1.0
+        x = left
+        for c, cw in zip(text, widths):
+            nx = x + (right - left) * cw / total
+            chars.append({"c": c, "bbox": (x, wy0, nx, wy1), "origin": (x, wb)})
+            x = nx
+        x0 = chars[0]["bbox"][0]
+        spans.append({"size": size, "flags": 0, "char_flags": 0, "font": "", "color": None,
+                      "bbox": (x0, wy0, right, wy1), "origin": (x0, wb), "chars": chars})
+        prev_x1, prev_src = right, w.src
+    xs = [sp["bbox"][0] for sp in spans] + [sp["bbox"][2] for sp in spans]
+    return {**rline, "spans": spans,
+            "bbox": (min(xs), min(y0, *(sp["bbox"][1] for sp in spans)), max(xs),
+                     max(y1, *(sp["bbox"][3] for sp in spans)))}
+
+
+def _split_line_groups(words: list[_OcrWord], raster: "_OcrRaster", y0: float, y1: float) -> list[list[_OcrWord]]:
+    """Split a Tesseract line at column gutters: Tesseract often reads across a narrow
+    gutter as one line, and the two sides may differ in size (a heading in the right
+    column). A gap is a gutter when it is wider than ``_OCR_LINE_SPLIT_EM`` (em of the
+    line's preliminary size), or at least ``_OCR_GUTTER_MIN_EM`` wide with no ink in the
+    middle of the gap from ``_OCR_GUTTER_REACH_EM`` above the line to as far below it
+    (a word space has the neighbouring lines' text above and below it)."""
+    est = [e for e in (_word_size(w) for w in words) if e is not None]
+    if len(words) < 2 or not est:
+        return [words]
+    size = _weighted_median(est)
+    groups = [[words[0]]]
+    for a, b in zip(words, words[1:]):
+        ax1 = a.ink.right if a.ink else a.x1
+        bx0 = b.ink.left if b.ink else b.x0
+        gap = bx0 - ax1
+        split = gap > _OCR_LINE_SPLIT_EM * size
+        if not split and gap >= _OCR_GUTTER_MIN_EM * size:
+            mid, half = (ax1 + bx0) / 2, max(0.2 * gap, 0.5 / raster.sx)
+            reach = _OCR_GUTTER_REACH_EM * size
+            split = raster.blank(mid - half, y0 - reach, mid + half, y1 + reach)
+        if split:
+            groups.append([])
+        groups[-1].append(b)
+    return groups
+
+
+def _line_slope(words: list[_OcrWord]) -> Optional[float]:
+    """Least-squares slope of the ink bottoms of a line's descender-free words (skew)."""
+    pts = []
+    for w in words:
+        m = _word_metrics(w.text)
+        if w.ink is not None and m is not None and m[1] == 0:
+            pts.append(((w.ink.left + w.ink.right) / 2, w.ink.bottom))
+    if len(pts) < 4 or pts[-1][0] - pts[0][0] <= 0:
+        return None
+    mx = sum(x for x, _ in pts) / len(pts)
+    my = sum(y for _, y in pts) / len(pts)
+    var = sum((x - mx) ** 2 for x, _ in pts)
+    return sum((x - mx) * (y - my) for x, y in pts) / var if var > 0 else None
+
+
+def _text_band_centre(raster: _OcrRaster, words: list[_OcrWord], y0: float, y1: float) -> Optional[float]:
+    """Vertical centre of a Tesseract line's text. Its box is sometimes much taller than
+    the line (two lines read as one, a tilted line): the centre is where the most words
+    have ink, by vote over the runs of inked rows of every word."""
+    runs = [(i, t, b) for i, w in enumerate(words) for t, b in raster.row_runs(w.x0, y0, w.x1, y1)]
+    if not runs:
+        return None
+    best, best_key = None, None
+    for _, t, b in runs:
+        c, h = (t + b) / 2, b - t
+        tol = 0.35 * max(h, 1e-6)
+        voters = {i for i, t2, b2 in runs if abs((t2 + b2) / 2 - c) <= tol + 0.35 * (b2 - t2)}
+        key = (len(voters), h)
+        if best_key is None or key > best_key:
+            best, best_key = c, key
+    return best
+
+
+def _word_box(w: _OcrWord) -> tuple[float, float]:
+    return (w.ink.left, w.ink.right) if w.ink else (w.x0, w.x1)
+
+
+def _dedupe_words(words: list[_OcrWord]) -> list[_OcrWord]:
+    """Drop a word whose box lies mostly inside a longer word of the same row: Tesseract
+    occasionally reads the same ink twice ("Watering" and "ate")."""
+    keep: list[_OcrWord] = []
+    for w in words:
+        x0, x1 = _word_box(w)
+        dup = False
+        for o in words:
+            if o is w or len(o.text) <= len(w.text):
+                continue
+            o0, o1 = _word_box(o)
+            if x1 > x0 and min(x1, o1) - max(x0, o0) >= _OCR_OVERLAP_SHARE * (x1 - x0):
+                dup = True
+                break
+        if not dup:
+            keep.append(w)
+    return keep
+
+
+def _refine_ocr_raw(raw: dict, raster: _OcrRaster) -> dict:
+    """Re-measure OCR words on the page raster (see the notes above); returns a new rawdict.
+
+    Tesseract's lines are regrouped first: lines on the same row are joined (Tesseract cuts
+    a justified line at its widest spaces, sometimes into separate blocks) and rows are
+    split at column gutters (``_split_line_groups``). Horizontal text only; anything else
+    is kept as it was.
+    """
+    kept_blocks: list[dict] = []
+    pieces: list[tuple[float, float, list[_OcrWord]]] = []    # (y0, y1, words) per Tesseract line
+    for block in raw.get("blocks", []):
+        if block.get("type") != 0:
+            kept_blocks.append(block)
+            continue
+        other_lines = []
+        for rline in block.get("lines", []):
+            dx, dy = rline.get("dir", (1.0, 0.0))
+            chars = [ch for sp in rline.get("spans", []) for ch in (sp.get("chars") or [])]
+            if not (dx > 0.99 and abs(dy) < 0.01) or not chars:
+                other_lines.append(rline)
+                continue
+            ly0, ly1 = rline["bbox"][1], rline["bbox"][3]
+            words = _line_words(chars)
+            centre = _text_band_centre(raster, words, ly0, ly1)
+            for w in words:
+                w.ink = raster.word(w.x0, ly0, w.x1, ly1, centre)
+                w.src = len(pieces)
+            if words:
+                pieces.append((ly0, ly1, words))
+        if other_lines:
+            kept_blocks.append({**block, "lines": other_lines})
+    # Rows: Tesseract lines on the same baseline (measured on the ink; lines without a size
+    # estimate, such as a bullet on its own, by their boxes), side by side.
+    def row_key(words: list[_OcrWord], y0: float, y1: float) -> tuple[Optional[float], Optional[float]]:
+        est = [e for e in (_word_size(w) for w in words) if e is not None]
+        if not est:
+            return None, None
+        size = _weighted_median(est)
+        bases = [b for b in (_word_baseline(w, size) for w in words) if b is not None]
+        return size, (median(bases) if bases else None)
+
+    rows: list[list] = []                       # [y0, y1, words, size, baseline]
+    for y0, y1, words in sorted(pieces, key=lambda p: ((p[0] + p[1]) / 2, p[2][0].x0)):
+        size, base = row_key(words, y0, y1)
+        x0, x1 = _word_box(words[0])[0], _word_box(words[-1])[1]
+        for row in rows:
+            if any(min(x1, _word_box(w)[1]) - max(x0, _word_box(w)[0]) > 0 for w in row[2]):
+                continue                        # overlapping in x: another line
+            if size is not None and row[3] is not None and row[4] is not None and base is not None:
+                same = (abs(base - row[4]) <= 0.3 * min(size, row[3]))
+            else:
+                same = min(y1, row[1]) - max(y0, row[0]) >= 0.8 * min(y1 - y0, row[1] - row[0])
+            if same:
+                row[0], row[1] = min(y0, row[0]), max(y1, row[1])
+                row[2].extend(words)
+                if row[3] is None:
+                    row[3], row[4] = size, base
+                break
+        else:
+            rows.append([y0, y1, list(words), size, base])
+    lines: list[tuple[float, float, list[_OcrWord]]] = []
+    for y0, y1, words, _, _ in rows:
+        words = _dedupe_words(sorted(words, key=lambda w: (_word_box(w)[0], w.x0)))
+        for group in _split_line_groups(words, raster, y0, y1):
+            lines.append((y0, y1, group))
+    # Skew of the scan: a tilted word's ink is taller by its width x the slope.
+    slopes = [sl for sl in (_line_slope(ws) for _, _, ws in lines) if sl is not None]
+    skew = abs(median(slopes)) if slopes else 0.0
+    if skew > 0.05:
+        skew = 0.0           # not a small tilt: don't correct
+    measured: list[tuple[float, float, list[_OcrWord], Optional[float], Optional[float], Optional[float]]] = []
+    for y0, y1, words in lines:
+        if len(words) == 1 and _is_ocr_bullet(words[0].text):
+            est = []      # a bullet on its own says nothing about the font size: use its row's
+        else:
+            est = [e for e in (_word_size(w, skew) for w in words) if e is not None]
+        size = _weighted_median(est) if est else None
+        base = thr = None
+        if size is not None:
+            thr = _space_threshold(words, size)
+            words = _split_words(words, size, thr)
+            bases = [b for b in (_word_baseline(w, size) for w in words) if b is not None]
+            base = median(bases) if bases else None
+        measured.append((y0, y1, words, size, base, thr))
+    # Lines without letters (bullets read on their own) take the size of their row.
+    known = [(y0, y1, size, base) for y0, y1, _, size, base, _ in measured if size is not None and base is not None]
+    new_lines: list[dict] = []
+    for y0, y1, words, size, base, thr in measured:
+        if size is None or base is None:
+            cy = (y0 + y1) / 2
+            row = [(abs((a + b) / 2 - cy), s, bl) for a, b, s, bl in known if a <= cy <= b]
+            if not row:
+                continue    # nothing to measure it by: a speck (no letters, no text beside it)
+            _, size, base = min(row, key=lambda t: t[0])
+        template = {"dir": (1.0, 0.0), "wmode": 0, "bbox": (0.0, y0, 0.0, y1)}
+        new_lines.append(_rebuild_line(template, words, size, base, thr))
+    out_blocks = [{"type": 0, "bbox": ln["bbox"], "lines": [ln]} for ln in new_lines]
+    return {**raw, "blocks": out_blocks + kept_blocks}
+
+
+def _drop_overlapping(lines: list[Line]) -> list[Line]:
+    """OCR only: drop a line that lies mostly (``_OCR_OVERLAP_SHARE`` of its area) inside a
+    longer line: Tesseract occasionally reads the same ink twice ("Watering" and "ate")."""
+    def area(b: BBox) -> float:
+        return max(0.0, b.width) * max(0.0, b.height)
+    keep: list[Line] = []
+    for ln in lines:
+        a = area(ln.bbox)
+        dup = False
+        for other in lines:
+            if other is ln or len(other.text.strip()) <= len(ln.text.strip()) or a <= 0:
+                continue
+            ix = min(ln.bbox.x1, other.bbox.x1) - max(ln.bbox.x0, other.bbox.x0)
+            iy = min(ln.bbox.y1, other.bbox.y1) - max(ln.bbox.y0, other.bbox.y0)
+            if ix > 0 and iy > 0 and ix * iy >= _OCR_OVERLAP_SHARE * a:
+                dup = True
+                break
+        if not dup:
+            keep.append(ln)
+    return keep
+
+
 def _lines_from_ocr(page: fitz.Page, engine: _OcrEngine, dpi: int = _OCR_DEFAULT_DPI) -> list[Line]:
     """OCR text source: same fragment/line builder as the text layer, without style hints."""
     raw = _ocr_textpage_raw(page, engine, dpi)
+    raster = _OcrRaster.of(page, dpi)
+    if raster is not None:
+        raw = _refine_ocr_raw(raw, raster)
     frags = _frags_from_rawdict(raw)
     for f in frags:
         for r in f.runs:
             r.size = _sane_ocr_size(r.size, r.y1 - r.y0)
             r.font, r.bold, r.italic, r.color = "", False, False, None
     out: list[Line] = []
-    for ln in _build_lines(frags, page.number):
-        if not any(c.isalnum() for c in ln.text):
-            continue   # speckles, rules or borders read as punctuation
+    lines = [ln for ln in _build_lines(frags, page.number, ocr=True)
+             if any(c.isalnum() for c in ln.text)]   # speckles, rules or borders read as punctuation
+    lines = _drop_overlapping(lines)
+    if raster is not None and lines:
+        # Dust read as a letter or two ("o", "e"): far smaller than the page's text.
+        typical = _weighted_median([(ln.size, sum(1 for c in ln.text if c.isalnum())) for ln in lines])
+        lines = [ln for ln in lines
+                 if len(ln.text.strip()) > _OCR_DUST_MAX_CHARS or ln.size >= _OCR_DUST_SIZE_RATIO * typical]
+    for ln in lines:
         out.append(Line(spans=tuple(_plain_span(s) for s in ln.spans), bbox=ln.bbox,
                         page_index=ln.page_index))
     return out
@@ -1019,6 +1681,52 @@ def _has_visible_content(page: fitz.Page) -> bool:
         return True
 
 
+# --------------------------------------------------------------------------- OCR size classes
+
+_OCR_SIZE_TOL = 0.07   # OCR line sizes within 7% of a size class belong to it
+
+
+def _snap_ocr_sizes(pages: list[Page]) -> list[Page]:
+    """Merge near-equal font sizes of OCR'd lines into size classes, document-wide.
+
+    Measured OCR sizes jitter by a few percent from line to line, which later stages
+    would read as style changes (a paragraph break, a separate heading level). Classes
+    are formed heaviest first (character-weighted): the most common size claims every
+    size within ``_OCR_SIZE_TOL`` of it, then the next most common remaining size, and so
+    on; a class's size is the weighted median of its members, rounded to 0.5 pt. Lines
+    of text-layer pages are never touched.
+    """
+    weights: dict[float, int] = {}
+    for p in pages:
+        if p.text_source != "ocr":
+            continue
+        for ln in p.lines:
+            n = sum(1 for c in ln.text if c.isalnum())
+            weights[ln.size] = weights.get(ln.size, 0) + max(1, n)
+    if not weights:
+        return pages
+    remaining = dict(weights)
+    snap: dict[float, float] = {}
+    while remaining:
+        anchor = max(remaining.items(), key=lambda kv: (kv[1], -kv[0]))[0]
+        members = [v for v in remaining if abs(v - anchor) <= _OCR_SIZE_TOL * anchor]
+        size = round(_weighted_median([(v, remaining[v]) for v in members]) * 2) / 2
+        for v in members:
+            snap[v] = size
+            del remaining[v]
+    out: list[Page] = []
+    for p in pages:
+        if p.text_source != "ocr":
+            out.append(p)
+            continue
+        lines = tuple(Line(spans=tuple(Span(text=s.text, bbox=s.bbox, size=snap.get(ln.size, s.size), font=s.font,
+                                            bold=s.bold, italic=s.italic, color=s.color) for s in ln.spans),
+                           bbox=ln.bbox, page_index=ln.page_index) for ln in p.lines)
+        out.append(Page(index=p.index, width=p.width, height=p.height, lines=lines, images=p.images,
+                        text_source=p.text_source))
+    return out
+
+
 # --------------------------------------------------------------------------- entry point
 
 def extract_document(pdf_path: Path | str, ocr_settings: Optional[OcrSettings] = None) -> Document:
@@ -1040,6 +1748,7 @@ def extract_document(pdf_path: Path | str, ocr_settings: Optional[OcrSettings] =
             pages.append(Page(index=page.number, width=page.rect.width, height=page.rect.height,
                               lines=tuple(lines), images=tuple(images), text_source=source))
         n_pages = len(pages)
+    pages = _snap_ocr_sizes(pages)
     warnings: list[str] = []
     if textless:
         if len(textless) == n_pages:
