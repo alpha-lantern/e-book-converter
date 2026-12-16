@@ -1,0 +1,72 @@
+{
+  "format_version": 1,
+  "id": "hoc03_rotated_lists",
+  "pdf": "pdfs/hoc03_rotated_lists.pdf",
+  "source": "synthetic OCR holdout (engine/gold/holdout_ocr/generate.py)",
+  "description": "Scan rotated about 1 degree (200 DPI, light noise) with a bulleted list and a numbered list, including wrapped items.",
+  "notes": "Image-only page rotated 1.1 degrees counter-clockwise. Each list item is one li block without its marker (bullet or '1.'); wrapped items stay one block.",
+  "pages": 1,
+  "ocr_pages": [
+    1
+  ],
+  "page_modes": [
+    {
+      "scan": {
+        "dpi": 200,
+        "jpeg_quality": 80,
+        "rotate_deg": 1.1,
+        "noise": 16
+      }
+    }
+  ],
+  "blocks": [
+    {
+      "type": "h1",
+      "text": "Before the Holidays"
+    },
+    {
+      "type": "p",
+      "text": "A short checklist for the week before everyone leaves the house for more than a few days."
+    },
+    {
+      "type": "h2",
+      "text": "Pack the Night Before"
+    },
+    {
+      "type": "li",
+      "text": "Chargers for every phone and tablet"
+    },
+    {
+      "type": "li",
+      "text": "Medicines for the whole trip, plus two extra days in case of delays"
+    },
+    {
+      "type": "li",
+      "text": "Copies of passports and the booking confirmation"
+    },
+    {
+      "type": "li",
+      "text": "A small bag of snacks for the journey"
+    },
+    {
+      "type": "h2",
+      "text": "On the Morning of Departure"
+    },
+    {
+      "type": "li",
+      "text": "Empty the fridge of anything that will spoil and take out the rubbish."
+    },
+    {
+      "type": "li",
+      "text": "Turn the heating down and switch off the water heater."
+    },
+    {
+      "type": "li",
+      "text": "Close every window, then check the back door twice."
+    },
+    {
+      "type": "li",
+      "text": "Leave a spare key with the neighbour who waters the plants."
+    }
+  ]
+}

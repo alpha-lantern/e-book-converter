@@ -5,8 +5,8 @@ Compares parser output (or any other producer of ordered ``{"type", "text"}`` bl
 e.g. a future AI enhancer pass) against hand-specified ground truth in ``engine/gold``.
 See ``engine/gold/README.md`` for the ground-truth format and metric definitions.
 
-Run:  ./dev score [--json] [--doc ID ...] [--no-private] [--set {gold,holdout}]
-                  [--pipeline {v1,v2}] [--enhance {none,simulated,anthropic}]
+Run:  ./dev score [--json] [--doc ID ...] [--no-private] [--set {gold,holdout,holdout_ocr}]
+                  [--pipeline {v1,v2}] [--enhance {none,simulated,anthropic,gemini}]
   or  PYTHONPATH=engine python -m codex_engine.scoring [--json]
 """
 from __future__ import annotations
@@ -27,9 +27,11 @@ GOLD_DIR = Path(__file__).resolve().parent.parent / "gold"
 # committed); see engine/gold/private/README.md.
 PRIVATE_DIR = "private"
 # Document sets. "gold" is the gold set itself; "holdout" is a harder set in <gold>/holdout/
-# that parser authors do not tune against (scored by the orchestrator at phase end).
-SETS = ("gold", "holdout")
+# that parser authors do not tune against (scored by the orchestrator at phase end);
+# "holdout_ocr" (<gold>/holdout_ocr/) is the blind OCR set of image-only and outlined pages.
+SETS = ("gold", "holdout", "holdout_ocr")
 HOLDOUT_SUBDIR = "holdout"
+SET_SUBDIRS = {"holdout": HOLDOUT_SUBDIR, "holdout_ocr": "holdout_ocr"}
 
 HEADING_TYPES = ("h1", "h2", "h3", "h4", "h5", "h6")
 LIST_TYPES = ("li",)
@@ -66,6 +68,15 @@ def normalize_block_text(text: str) -> str:
 def tokens(text: str) -> list[str]:
     t = normalize_block_text(text)
     return t.split(" ") if t else []
+
+
+def _manifest_warnings(manifest: Any) -> list[str]:
+    """The manifest's ``meta.warnings`` (model or dumped dict); [] when absent."""
+    meta = manifest.get("meta") if isinstance(manifest, dict) else getattr(manifest, "meta", None)
+    if meta is None:
+        return []
+    warnings = meta.get("warnings") if isinstance(meta, dict) else getattr(meta, "warnings", None)
+    return [str(w) for w in (warnings or [])]
 
 
 def blocks_from_manifest(manifest: Any) -> list[dict[str, str]]:
@@ -276,8 +287,13 @@ def score_document(expected: list[dict], output: list[dict]) -> dict:
     }
 
 
-def sanity(output: list[dict], raw_text: Optional[str] = None) -> dict:
-    """Label-free checks usable on any document (including unlabelled ones)."""
+def sanity(output: list[dict], raw_text: Optional[str] = None,
+           warnings: Optional[Iterable[str]] = None) -> dict:
+    """Label-free checks usable on any document (including unlabelled ones).
+
+    ``warnings``: the manifest's warnings. When they say OCR was used (``ocr_used``), an
+    empty text layer is expected and not flagged.
+    """
     counts = Counter(b.get("type") for b in output)
     p_words = [len(tokens(b.get("text", ""))) for b in output if b.get("type") == "p"]
     n = len(output)
@@ -297,8 +313,10 @@ def sanity(output: list[dict], raw_text: Optional[str] = None) -> dict:
         flags.append("short_paragraphs(line-per-block?)")
     if n and res["heading_share"] > 0.3:
         flags.append("heading_share>30%")
+    ocr_used = any(str(w).startswith("ocr_used") for w in (warnings or ()))
     if raw_text is not None and not tokens(raw_text):
-        flags.append("no_text_layer(needs OCR?)")
+        if not ocr_used:
+            flags.append("no_text_layer(needs OCR?)")
     elif raw_text is not None:
         # One pseudo-block per raw line so leading list markers are stripped on both sides.
         raw_blocks = [{"type": "p", "text": line} for line in raw_text.splitlines()]
@@ -369,13 +387,14 @@ def run_document(entry: dict, gold_dir: Path = GOLD_DIR, converter=None) -> dict
     if converter is None:
         from .main import convert as converter
     try:
-        output = blocks_from_manifest(converter(pdf))
+        manifest = converter(pdf)
+        output = blocks_from_manifest(manifest)
     except Exception as exc:  # report, don't gate
         result["outcome"] = "crash"
         result["error"] = f"{type(exc).__name__}: {exc}"
         return result
     result["outcome"] = "converted"
-    result["sanity"] = sanity(output, _raw_text(pdf))
+    result["sanity"] = sanity(output, _raw_text(pdf), _manifest_warnings(manifest))
     if entry.get("expected"):
         exp_doc = json.loads((gold_dir / entry["expected"]).read_text(encoding="utf-8"))
         expected = exp_doc["blocks"]
@@ -419,15 +438,15 @@ def aggregate(results: list[dict]) -> dict:
 
 
 def set_dir(gold_dir: Path = GOLD_DIR, doc_set: str = "gold") -> Path:
-    """Directory holding ``index.json`` for ``doc_set`` (the holdout set lives in a subfolder)."""
+    """Directory holding ``index.json`` for ``doc_set`` (holdout sets live in subfolders)."""
     if doc_set not in SETS:
         raise ValueError(f"unknown document set {doc_set!r}; expected one of {SETS}")
-    return gold_dir / HOLDOUT_SUBDIR if doc_set == "holdout" else gold_dir
+    return gold_dir / SET_SUBDIRS[doc_set] if doc_set in SET_SUBDIRS else gold_dir
 
 
 def run(gold_dir: Path = GOLD_DIR, doc_ids: Optional[list[str]] = None, converter=None,
         include_private: bool = True, doc_set: str = "gold") -> dict:
-    """Score the gold set, or the holdout set with ``doc_set="holdout"``.
+    """Score the gold set, or a holdout set with ``doc_set="holdout"`` / ``"holdout_ocr"``.
 
     ``aggregate`` covers committed documents only, so the recorded baseline does not depend on
     which private files happen to be on this machine. When private documents with expectations
@@ -508,12 +527,14 @@ def main(argv: Optional[list[str]] = None) -> int:
                     help="skip documents auto-discovered in <gold-dir>/private/")
     ap.add_argument("--pipeline", choices=["v1", "v2"], default=None,
                     help="parser pipeline to score (default: $CODEX_PIPELINE or v2)")
-    ap.add_argument("--enhance", choices=["none", "simulated", "anthropic"], default="none",
-                    help="optional AI enhancer stage (v2 only). 'anthropic' sends block text to the "
-                         "Claude API (private/ docs too, unless --no-private) and needs ANTHROPIC_API_KEY "
-                         "(default: none)")
+    from .pipeline.enhance import ENHANCE_MODES
+    ap.add_argument("--enhance", choices=list(ENHANCE_MODES), default="none",
+                    help="optional AI enhancer stage (v2 only). 'anthropic' / 'gemini' send block text "
+                         "to the Claude / Gemini API (private/ docs too, unless --no-private) and need "
+                         "an API key; 'gemini' on the free tier requires --no-private (default: none)")
     ap.add_argument("--set", dest="doc_set", choices=SETS, default="gold",
-                    help="document set: gold (default) or holdout (<gold-dir>/holdout; no private docs)")
+                    help="document set: gold (default), holdout (<gold-dir>/holdout) or holdout_ocr "
+                         "(<gold-dir>/holdout_ocr); holdout sets never include private docs")
     args = ap.parse_args(argv)
     converter = None
     if args.pipeline:
@@ -525,8 +546,14 @@ def main(argv: Optional[list[str]] = None) -> int:
         if args.pipeline == "v1":
             ap.error("--enhance needs --pipeline v2")
         from .pipeline import run as run_v2
-        from .pipeline.enhance import EnhancerUnavailable, build_enhancer
+        from .pipeline.enhance import EnhancerUnavailable, build_enhancer, gemini_tier
         try:
+            # Free-tier Gemini data may be used by Google: never send private/ docs there.
+            if (args.enhance == "gemini" and not args.no_private and args.doc_set == "gold"
+                    and gemini_tier() != "paid"):
+                ap.error("--enhance gemini on the free tier may let Google use the text it is sent; "
+                         "add --no-private (private/ docs hold client books), or set "
+                         "CODEX_GEMINI_TIER=paid when using a paid-tier key")
             enhancer = build_enhancer(args.enhance)
         except EnhancerUnavailable as exc:
             ap.error(f"--enhance {args.enhance}: {exc}")

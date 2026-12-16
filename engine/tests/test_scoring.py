@@ -180,6 +180,17 @@ def test_sanity_flags_line_per_block_and_missing_text():
     assert "no_text_layer(needs OCR?)" in scoring.sanity(out, raw_text="")["flags"]
 
 
+def test_sanity_does_not_flag_missing_text_layer_when_ocr_was_used():
+    out = [B("p", "text read with OCR from a scanned page, long enough to be a paragraph")]
+    ocr = ["ocr_used: page 1 read with OCR (Tesseract, eng+spa)"]
+    assert "no_text_layer(needs OCR?)" not in scoring.sanity(out, raw_text="", warnings=ocr)["flags"]
+    other = ["ocr_unavailable: Tesseract OCR is not installed"]
+    assert "no_text_layer(needs OCR?)" in scoring.sanity(out, raw_text="", warnings=other)["flags"]
+    manifest = {"meta": {"warnings": ocr}, "blocks": []}
+    assert scoring._manifest_warnings(manifest) == ocr
+    assert scoring._manifest_warnings({"blocks": []}) == []
+
+
 def test_expected_files_are_well_formed():
     index = scoring.load_index(GOLD, include_private=False)
     allowed = {"h1", "h2", "h3", "h4", "h5", "h6", "p", "li", "image", "caption", "table", "code", "quote"}

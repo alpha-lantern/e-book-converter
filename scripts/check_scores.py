@@ -26,7 +26,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "engine"))
 
 THRESHOLDS = REPO_ROOT / "engine" / "gold" / "thresholds.json"
-SETS = ("gold", "holdout")
+SETS = ("gold", "holdout", "holdout_ocr")
+DEFAULT_SETS = ("gold", "holdout")  # holdout_ocr needs Tesseract: CI ocr job
 PIPELINES = ("v1", "v2")
 
 
@@ -102,7 +103,7 @@ def score(doc_set: str, pipeline: str) -> dict[str, Any]:
 def main(argv: Optional[list[str]] = None, scorer=score) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--set", dest="sets", action="append", choices=SETS,
-                    help="document set to check (repeatable; default: gold and holdout)")
+                    help="document set to check (repeatable; default: gold and holdout; holdout_ocr needs Tesseract)")
     ap.add_argument("--pipeline", choices=PIPELINES, default="v2", help="parser pipeline (default: v2)")
     ap.add_argument("--thresholds", type=Path, default=THRESHOLDS, help="thresholds JSON file")
     args = ap.parse_args(argv)
@@ -114,7 +115,7 @@ def main(argv: Optional[list[str]] = None, scorer=score) -> int:
         return 2
 
     results: dict[str, list[dict[str, Any]]] = {}
-    for doc_set in args.sets or list(SETS):
+    for doc_set in args.sets or list(DEFAULT_SETS):
         minimums = thresholds["sets"].get(doc_set)
         if minimums is None:
             print(f"error: no thresholds for set {doc_set!r} in {args.thresholds}", file=sys.stderr)

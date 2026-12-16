@@ -10,6 +10,7 @@ after every parser change in Phase 1, and for the later AI enhancer pass.
 ./dev score --doc b_two_column   # one document (repeatable)
 ./dev score --no-private         # skip local private documents
 ./dev score --set holdout        # the holdout set (see "Holdout set"; orchestrator only)
+./dev score --set holdout_ocr    # the blind OCR holdout set (see "holdout_ocr"; orchestrator only)
 ```
 
 The command always exits 0. It produces a report and does not fail builds. Scoring code lives in
@@ -184,6 +185,7 @@ Rules:
   layout heuristics), generate a *fresh* holdout set with new cases, keep it out of the parser
   authors' hands until that phase ends, then retire it into the regression suite the same way.
   The Phase 1 holdout (`ho01`-`ho12`) was retired this way on 2026-12-15.
+  The Phase 1c OCR holdout (`hoc01`-`hoc08`) was retired on 2026-12-16 (gated in CI's `ocr` job).
   `scoring.run(..., doc_set="holdout")` does the same from Python. Private documents are never
   discovered for the holdout set. Its `MEAN (labelled)` is a separate number and is never mixed
   with the gold aggregate.
@@ -211,6 +213,63 @@ Rules:
 | `ho10_title_page` | 3 | Centred title page (title, subtitle, author), then running headers alternating left/right, `Page N of M` footers, and a paragraph that crosses a page break |
 | `ho11_image_grid` | 2 | Two images side by side, each with a caption below (the captions share baselines), and a page with only a full-width image and its caption |
 | `ho12_justified_columns` | 1 | Two justified columns drawn word by word without space glyphs, with a paragraph that continues from the bottom of column 1 to the top of column 2 |
+
+### holdout_ocr
+
+`holdout_ocr/` is the blind holdout set for **Phase 1c (OCR)**. Every document has at least one
+page without a text layer, so the text can only come from OCR. It measures whether scanned and
+image-only pages are converted instead of rejected, and whether the OCR output still gives the
+right headings, lists, paragraphs and reading order.
+
+- **Blind until Phase 1c ends.** The OCR author does not open, score or tune against it during
+  the phase. Only the orchestrator runs `./dev score --set holdout_ocr` (or
+  `scoring.run(..., doc_set="holdout_ocr")`). After it has been used to accept Phase 1c, it is
+  retired into the regression suite like `holdout/` (see "Lifecycle" above).
+- **How it is built.** `holdout_ocr/generate.py` lays each page out as ordinary text with the
+  holdout generator's `Canvas`/`Flow`, so one spec still feeds both the drawing and the expected
+  JSON. Then it rebuilds each page in one of three modes:
+  - `scan`: the page is rendered to a greyscale raster and inserted as the page's **only**
+    content, a JPEG image. There is no text layer.
+  - `outline`: every glyph is redrawn as a vector path, using PyMuPDF's SVG export with
+    `text_as_path` and MuPDF's SVG reader. There is no text layer and no raster.
+  - `text`: the page keeps its real text layer.
+
+  The generator asserts that `get_text()` is empty on every `scan`/`outline` page.
+- **Degradation.** All steps are deterministic. Each scanned page can have:
+  - a DPI of 150–300;
+  - grey paper and dark-grey ink;
+  - a rotation of about 1°;
+  - a Gaussian blur;
+  - seeded paper grain (half-resolution random noise, upscaled);
+  - JPEG quality between 30 and 80.
+
+  Each expected file records these settings in `page_modes` and lists the pages that need OCR
+  in `ocr_pages` (1-based). Both keys are informational only.
+- **Byte-stable** with the pinned Pillow and PyMuPDF versions:
+  `PYTHONPATH=engine venv/bin/python engine/gold/holdout_ocr/generate.py`.
+- `holdout_ocr/.gitignore` allowlists the PDFs by name. `holdout_ocr/BASELINE.md` records the
+  pre-OCR scores. All content is original.
+- **Scoring note.** When a document produces no text, `seg F1` reads 1.000 because no tokens can
+  be aligned, so there are no boundaries to score. Read `text F1` first on this set.
+
+| id | pages | exercises |
+|---|---|---|
+| `hoc01_clean_prose` | 1 | Clean 300 DPI scan (A5) of English prose: h1, two h2, five paragraphs |
+| `hoc02_spanish_noise` | 1 | Spanish prose in Times at 200 DPI with light grain: accents, `ñ`, `¿ ¡`, line-end hyphenation, h1/h2 |
+| `hoc03_rotated_lists` | 1 | Scan rotated 1.1° at 200 DPI with a bulleted list and a numbered list, some items wrapped |
+| `hoc04_two_column` | 1 | A4 two-column article at 200 DPI with slight blur: full-width title and italic standfirst, a paragraph crossing columns |
+| `hoc05_recipe` | 1 | Recipe at 200 DPI, blur and JPEG quality 55: ingredient bullets that start with quantities, numbered steps, a bold run-in `Tip:` |
+| `hoc06_low_quality` | 1 | Letter, 150 DPI, grey paper, blur, heavy grain, JPEG quality 30; 12pt Times body |
+| `hoc07_mixed_layer` | 2 | Page 1 has a real text layer, page 2 is a scan; a paragraph crosses from the text page to the scan |
+| `hoc08_outlined_text` | 1 | Text converted to outlines: vector glyph paths, with no text layer and no image |
+
+OCR-specific conventions (each expected file's `notes` restates them):
+
+- The expected text is exactly the text that was drawn. Normalization does not fold accents or
+  correct OCR confusions (`rn`/`m`, `l`/`1`), so these count as wrong words.
+- On a mixed document, text-layer pages must come from the text layer, and a paragraph that
+  crosses onto a scanned page is still one block.
+- A rotated scan is read as if it were straight. The rotation is not content.
 
 ### Conventions for layouts the gold set does not cover
 

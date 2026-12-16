@@ -40,6 +40,17 @@ Assumptions and controls:
   touching storage. Both scripts fail closed.
 - **PDF contents are untrusted.** The parsing step runs without secrets. The
   manifest is validated against the `CodexManifest` schema before it is stored.
+- **OCR runs on untrusted PDFs.** Pages without a usable text layer are rendered to
+  images and read by Tesseract (built into PyMuPDF; the workflow installs only the
+  `tesseract-ocr` and `tesseract-ocr-spa` packages, before the PDF is downloaded).
+  A hostile PDF can make OCR expensive, so it is bounded: at most
+  `CODEX_OCR_MAX_PAGES` pages (default 300) and `CODEX_OCR_MAX_SECONDS` of OCR time
+  (default 600 s) per document, and each page is rendered at no more than 25
+  megapixels (the DPI is lowered for oversized pages). PyMuPDF cannot interrupt one
+  page in progress; that cost is bounded by the pixel cap, and the job's
+  `timeout-minutes` is the last line of defence. OCR writes no files and gets no
+  secrets. Tesseract and MuPDF are native code: keep PyMuPDF and the runner image
+  up to date.
 - **Parser output is untrusted, including image assets.** The v2 parser writes
   images to `assets/<id>.webp` next to the manifest. `sync_manifest.py` uploads only
   the files referenced by image blocks, and only if every `src` is exactly

@@ -9,6 +9,13 @@ from codex_engine.pipeline import extract
 from codex_engine.pipeline.extract import _clean_meta, _is_bold, _is_italic, extract_document
 
 
+@pytest.fixture(autouse=True)
+def _no_ocr(monkeypatch):
+    """These tests cover the text layer; OCR has its own file (test_pipeline_ocr.py).
+    Turning OCR off keeps them independent of whether Tesseract is installed."""
+    monkeypatch.setenv("CODEX_OCR", "off")
+
+
 def _save(doc: fitz.Document, tmp_path, name="t.pdf"):
     path = tmp_path / name
     doc.save(str(path))
@@ -229,11 +236,6 @@ def test_style_hints(font, flags, bold, italic):
 def test_synthetic_bold_from_render_mode():
     assert _is_bold("Arial", 0, 16 | 32)      # filled + stroked
     assert not _is_bold("Arial", 0, 16)
-
-
-def test_ocr_hook_is_not_wired():
-    with pytest.raises(NotImplementedError):
-        extract._lines_from_ocr(None)
 
 
 # --------------------------------------------------------------------------- zero-width characters

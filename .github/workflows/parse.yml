@@ -65,6 +65,13 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r engine/requirements.txt
 
+      - name: Install Tesseract OCR
+        # Lets the parser read scanned / outlined-text pages (extract.py, OCR section).
+        # Fixed package names only: no payload values, no secrets.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-spa
+
       - name: Download PDF from Supabase Storage
         id: download
         env:

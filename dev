@@ -34,14 +34,14 @@ Project Codex - Developer CLI
 Usage:
   ./dev parse <pdf_file> [output.json] [options]
                                          Parse a PDF into a Codex JSON manifest (v2 parser).
-                                         Options: --pipeline v1|v2, --enhance none|simulated|anthropic,
+                                         Options: --pipeline v1|v2, --enhance none|simulated|anthropic|gemini,
                                          --enhance-model MODEL
   ./dev reader                           Start the Astro Reader preview dev server
   ./dev admin                            Launch Flutter Admin Dashboard (Web release mode)
   ./dev export <manifest.json>           Package an E-book into a standalone PWA zip
   ./dev test                             Run all unit test suites (Python & Flutter)
-  ./dev score [--json] [--doc ID] [--no-private] [--set gold|holdout]
-              [--pipeline v1|v2] [--enhance none|simulated|anthropic]
+  ./dev score [--json] [--doc ID] [--no-private] [--set gold|holdout|holdout_ocr]
+              [--pipeline v1|v2] [--enhance none|simulated|anthropic|gemini]
                                          Score the parser against the gold set (engine/gold)
   ./dev help                             Display this help message
 

@@ -1,0 +1,79 @@
+{
+  "format_version": 1,
+  "id": "hoc07_mixed_layer",
+  "pdf": "pdfs/hoc07_mixed_layer.pdf",
+  "source": "synthetic OCR holdout (engine/gold/holdout_ocr/generate.py)",
+  "description": "Two pages: page 1 has a real text layer, page 2 is a 200 DPI image-only scan. A paragraph crosses from the text page to the scanned page.",
+  "notes": "Only page 2 needs OCR; page 1 text must come from the text layer unchanged. The paragraph that crosses the page break is one block (see 'split_across_pages').",
+  "pages": 2,
+  "ocr_pages": [
+    2
+  ],
+  "page_modes": [
+    "text",
+    {
+      "scan": {
+        "dpi": 200,
+        "jpeg_quality": 80,
+        "noise": 10
+      }
+    }
+  ],
+  "blocks": [
+    {
+      "type": "h1",
+      "text": "Moving House Without Losing Things"
+    },
+    {
+      "type": "p",
+      "text": "Moving is mostly a problem of memory. Hundreds of objects travel in boxes for a few days, and the house that receives them has cupboards in all the wrong places."
+    },
+    {
+      "type": "h2",
+      "text": "Boxes"
+    },
+    {
+      "type": "p",
+      "text": "Number every box and write the same number in a notebook next to a short list of what is inside. Room names on the outside are useful, but the notebook is what finds the kettle on the first night."
+    },
+    {
+      "type": "p",
+      "text": "Pack one box last and open it first: bedding, a towel for each person, toilet paper, phone chargers, a torch, basic tools and something to eat. Label it on every side so it can be spotted in a hallway full of identical cardboard."
+    },
+    {
+      "type": "p",
+      "text": "Heavy books belong in small boxes and light linen in large ones. A box that two people struggle to lift is a box that will be dropped on the stairs, usually on the one corner that held the glasses."
+    },
+    {
+      "type": "h2",
+      "text": "The First Week"
+    },
+    {
+      "type": "p",
+      "text": "Unpack the kitchen and the beds before anything else. Everything else can wait a few days, and a working kitchen makes the remaining boxes feel far less urgent."
+    },
+    {
+      "type": "p",
+      "text": "Leave the curtains for last. Bare windows on the first evening make a new house feel like a waiting room, and a single pair of curtains in the bedroom changes that immediately."
+    },
+    {
+      "type": "h2",
+      "text": "Paperwork"
+    },
+    {
+      "type": "p",
+      "text": "Change the address with the bank, the doctor and the school before the move, not after. Post that is redirected for three months catches whatever was forgotten."
+    },
+    {
+      "type": "p",
+      "text": "Read the electricity and water meters on the day you arrive and photograph them. The photographs settle any argument about the first bill."
+    },
+    {
+      "type": "p",
+      "text": "Keep the notebook until the last box is empty. It becomes the record of what went missing, which is useful when talking to the removal company."
+    }
+  ],
+  "split_across_pages": [
+    8
+  ]
+}
