@@ -14,9 +14,13 @@ file's absolute public URL before the manifest is stored, so a stored manifest
 is self-sufficient. Uploads happen before the manifest upsert, so a stored
 manifest never references a missing file.
 
-Scanned PDFs: if the manifest carries a `no_text_layer` warning and has no text
-blocks, the book is marked failed with a friendly message instead of storing an
-empty manifest (exit code 0: the pipeline worked, the input is unsupported).
+Scanned PDFs: the parser OCRs pages without a text layer when Tesseract is
+available; pages it recovers lose their `no_text_layer` warning and become normal
+text, so such a book completes like any other. If the manifest still carries a
+`no_text_layer` warning and has no text blocks (OCR unavailable, failed or found
+nothing), the book is marked failed with a friendly message instead of storing an
+empty manifest (exit code 0: the pipeline worked, the input is unsupported). The
+message says whether OCR was tried.
 
 Environment:
     NEXT_PUBLIC_SUPABASE_URL   Supabase project URL
@@ -65,6 +69,12 @@ NO_TEXT_LAYER_CODE = "no_text_layer"
 SCANNED_PDF_ERROR_LOG = (
     "This PDF has no selectable text (it looks scanned). Scanned PDFs aren't supported yet."
 )
+# OCR ran on the textless pages but recovered nothing (see extract.py, OCR section).
+OCR_ATTEMPTED_CODES = frozenset({"ocr_no_text", "ocr_failed", "ocr_low_confidence", "ocr_used"})
+SCANNED_OCR_FAILED_ERROR_LOG = (
+    "This PDF has no selectable text (it looks scanned) and no text could be recognised in it. "
+    "Try a clearer scan or a PDF with selectable text."
+)
 TEXT_BLOCK_TYPES = frozenset({"h1", "h2", "h3", "h4", "h5", "h6", "p", "li", "caption"})
 
 
@@ -99,16 +109,27 @@ def load_and_validate_manifest(manifest_path: str) -> dict[str, Any]:
     return manifest.model_dump(mode="json")
 
 
-def is_scanned_without_text(manifest: dict[str, Any]) -> bool:
-    """True when the parser flagged a missing text layer and found no text at all."""
+def _warning_codes(manifest: dict[str, Any]) -> set[str]:
     warnings = (manifest.get("meta") or {}).get("warnings") or []
-    flagged = any(isinstance(w, str) and w.split(":", 1)[0].strip() == NO_TEXT_LAYER_CODE for w in warnings)
-    if not flagged:
+    return {w.split(":", 1)[0].strip() for w in warnings if isinstance(w, str)}
+
+
+def is_scanned_without_text(manifest: dict[str, Any]) -> bool:
+    """True when the parser flagged a missing text layer and found no text at all
+    (neither in the text layer nor through OCR)."""
+    if NO_TEXT_LAYER_CODE not in _warning_codes(manifest):
         return False
     return not any(
         b.get("type") in TEXT_BLOCK_TYPES and str(b.get("content") or "").strip()
         for b in manifest.get("blocks") or []
     )
+
+
+def scanned_error_log(manifest: dict[str, Any]) -> str:
+    """User-facing reason for a rejected scanned PDF: was OCR tried or not?"""
+    if _warning_codes(manifest) & OCR_ATTEMPTED_CODES:
+        return SCANNED_OCR_FAILED_ERROR_LOG
+    return SCANNED_PDF_ERROR_LOG
 
 
 def collect_assets(manifest: dict[str, Any], assets_dir: str) -> dict[str, bytes]:
@@ -260,7 +281,7 @@ def sync_manifest(book_id: str, manifest_path: str) -> str:
             # 0. Scanned PDF without any text: tell the user instead of storing an empty book.
             if is_scanned_without_text(manifest_data):
                 _patch_status(client, base_url, key, book_id,
-                              {"status": "failed", "error_log": SCANNED_PDF_ERROR_LOG})
+                              {"status": "failed", "error_log": scanned_error_log(manifest_data)})
                 return "rejected_scanned"
 
             # 0b. Upload image assets, then point the manifest at their public URLs.

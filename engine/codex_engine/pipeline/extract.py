@@ -9,7 +9,9 @@ What this stage produces, per page:
   PyMuPDF's ``rawdict`` output (character level), with word spacing repaired so
   that ``Line.text`` reads correctly.
 * ``Page.images``: raster images placed on the page, re-encoded as WebP.
-* ``Page.text_source``: ``"pdf"`` when the text layer has text, ``"none"`` otherwise.
+* ``Page.text_source``: ``"pdf"`` when the text layer has text, ``"ocr"`` when the
+  page had no usable text layer and OCR recovered text (see the OCR section),
+  ``"none"`` otherwise.
 
 Line building (all thresholds are multiples of the font size, "em"):
 
@@ -40,8 +42,10 @@ ZWJ inside an emoji sequence and a ZWJ/ZWNJ between two letters of a non-Latin
 script, where they change how the text renders. Soft hyphens are kept (the
 structure stage handles them).
 
-The text layer and a future OCR layer feed the same builder: see
-``_text_source_for_page`` (the single place where an OCR source would plug in).
+The text layer and OCR feed the same builder: ``_text_source_for_page`` is the
+single place that picks a page's text source. OCR (Tesseract through PyMuPDF) is
+configured in one place, the "OCR" section below (``CODEX_OCR*`` environment
+variables); without Tesseract, textless pages stay textless and a warning says so.
 """
 from __future__ import annotations
 
@@ -49,7 +53,9 @@ import bisect
 import hashlib
 import io
 import itertools
+import os
 import re
+import time
 import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -507,38 +513,280 @@ def _lines_from_text_layer(page: fitz.Page) -> list[Line]:
     return _build_lines(_frags_from_rawdict(raw), page.number)
 
 
-def _lines_from_ocr(page: fitz.Page) -> list[Line]:  # pragma: no cover - design hook, not wired
-    """OCR text source (NOT IMPLEMENTED: Tesseract is not a dependency yet).
-
-    Intended implementation::
-
-        tp = page.get_textpage_ocr(flags=_TEXT_FLAGS, language="eng+spa", dpi=300, full=True)
-        raw = page.get_text("rawdict", textpage=tp, flags=_TEXT_FLAGS)
-        frags = _frags_from_rawdict(raw)
-        # OCR has no real fonts: clear font/bold/italic/color so later stages treat
-        # them as unknown (ir.py: hints only), then reuse the same line builder.
-        return _build_lines(frags_without_styles, page.number)
-
-    The page's text_source then becomes "ocr".
-    """
-    raise NotImplementedError("OCR is not available in this build")
-
-
 # A text source returns the page's lines, or an empty list when it has none.
 TextSource = Callable[[fitz.Page], "list[Line]"]
 
 
-def _text_source_for_page(page: fitz.Page) -> tuple[list[Line], str]:
+def _is_garbage_char(c: str) -> bool:
+    """U+FFFD, private-use or control character: what a font without a usable
+    ToUnicode map typically yields instead of real text."""
+    cp = ord(c)
+    return c == "�" or 0xE000 <= cp <= 0xF8FF or unicodedata.category(c) == "Cc"
+
+
+def _text_layer_unusable(lines: list[Line]) -> bool:
+    """True when at least ``_UNUSABLE_CHAR_SHARE`` of the visible characters are garbage."""
+    chars = [c for ln in lines for c in ln.text if not c.isspace()]
+    if not chars:
+        return True
+    return sum(1 for c in chars if _is_garbage_char(c)) / len(chars) >= _UNUSABLE_CHAR_SHARE
+
+
+def _text_source_for_page(page: fitz.Page, ocr: "Optional[_OcrRun]" = None) -> tuple[list[Line], str]:
     """The single place that decides where a page's text comes from.
 
-    Today: the PDF text layer, or nothing. With OCR enabled, a page whose text
-    layer is empty (or unusable) would fall back to ``_lines_from_ocr`` here and
-    return ``"ocr"``.
+    1. A usable text layer always wins: such a page is never OCR'd.
+    2. Otherwise (no text layer, or one made of garbage characters) and when
+       ``ocr`` is given, a page that shows something (scan, vector-outlined text)
+       is read with OCR; if OCR finds text the page becomes ``"ocr"``.
+    3. Otherwise the text layer is kept as it is (``"pdf"``), or the page has no
+       text at all (``"none"``).
     """
     lines = _lines_from_text_layer(page)
-    if lines:
+    if lines and not _text_layer_unusable(lines):
         return lines, "pdf"
-    return [], "none"
+    if ocr is not None and (lines or _has_visible_content(page)):
+        ocr_lines = ocr.read(page)
+        if ocr_lines:
+            return ocr_lines, "ocr"
+    return (lines, "pdf") if lines else ([], "none")
+
+
+# --------------------------------------------------------------------------- OCR
+#
+# OCR runs through PyMuPDF's built-in Tesseract (``Page.get_textpage_ocr``), which
+# needs Tesseract's language data ("tessdata") on the machine, found by PyMuPDF's
+# ``get_tessdata()``: ``TESSDATA_PREFIX`` if set, else the folder reported by an
+# installed ``tesseract`` binary. Nothing is written to disk.
+#
+# Configuration (environment, read once per extract_document() call; invalid values
+# fall back to the defaults):
+#
+#   CODEX_OCR              "auto" (default): OCR pages without a usable text layer
+#                          when Tesseract is available; otherwise keep the page
+#                          textless and warn (``ocr_unavailable``).
+#                          "off" (also 0/false/no/none): never OCR.
+#   CODEX_OCR_LANG         Tesseract languages joined by "+" (default "eng+spa").
+#                          Languages whose data is missing are dropped (warning
+#                          ``ocr_language_missing``); none left -> ``ocr_unavailable``.
+#   CODEX_OCR_DPI          raster resolution (default 300, clamped to 72-600). Pages
+#                          that would exceed ``_OCR_MAX_PIXELS`` are OCR'd at a lower DPI.
+#   CODEX_OCR_MAX_PAGES    OCR at most this many pages per document (default 300).
+#   CODEX_OCR_MAX_SECONDS  stop starting new OCR pages once this much time has been
+#                          spent on OCR in this document (default 600). PyMuPDF has no
+#                          per-page timeout: one page can't be interrupted, but its
+#                          cost is bounded by the pixel cap. Only this budget makes the
+#                          output depend on machine speed (pages skipped -> ``ocr_skipped``).
+#   TESSDATA_PREFIX        where Tesseract's language data lives (PyMuPDF convention).
+#
+# What OCR'd text looks like: font "", bold/italic False, color None (OCR can't know
+# them); sizes come from Tesseract's word boxes, sanity-checked against the line height
+# and rounded to 0.5 pt so jitter does not create fake size classes. Lines without a
+# single letter or digit (speckles, rules read as "|" or "~") are dropped.
+#
+# Scan images: once OCR has produced text for a page, the scan itself must not also be
+# shown. On an OCR'd page an image is dropped when it covers >= _BACKGROUND_AREA_SHARE
+# (85%) of the page (the background rule used for every page with text), or when it
+# covers >= _OCR_SCAN_MIN_SHARE (30%) of the page and contains the centres of at least
+# _OCR_SCAN_LINE_SHARE (50%) of the OCR'd lines (a scan placed with margins). Smaller
+# images, and images away from the text, are kept.
+
+_OCR_MODES = ("auto", "off")
+_OCR_OFF_ALIASES = frozenset(("off", "0", "false", "no", "none", "disabled"))
+_OCR_DEFAULT_LANG = "eng+spa"
+_OCR_DEFAULT_DPI = 300
+_OCR_MIN_DPI, _OCR_MAX_DPI = 72, 600
+_OCR_DEFAULT_MAX_PAGES = 300
+_OCR_DEFAULT_MAX_SECONDS = 600.0
+_OCR_MAX_PIXELS = 25_000_000      # ~A3 at 300 dpi; bounds memory and time per page
+_OCR_SCAN_MIN_SHARE = 0.30
+_OCR_SCAN_LINE_SHARE = 0.50
+_OCR_LOW_CONF_MIN_WORDS = 20      # judge confidence only on pages with this many words
+_OCR_LOW_CONF_RATIO = 0.60        # fewer plausible words than this -> ocr_low_confidence
+_UNUSABLE_CHAR_SHARE = 0.50       # text layer with this share of garbage characters
+_LANG_RE = re.compile(r"^[A-Za-z0-9_]{1,32}(\+[A-Za-z0-9_]{1,32}){0,7}$")
+
+
+@dataclass(frozen=True)
+class OcrSettings:
+    mode: str = "auto"
+    languages: str = _OCR_DEFAULT_LANG
+    dpi: int = _OCR_DEFAULT_DPI
+    max_pages: int = _OCR_DEFAULT_MAX_PAGES
+    max_seconds: float = _OCR_DEFAULT_MAX_SECONDS
+
+
+def _env_number(env: dict, name: str, default: float, lo: float, hi: float, cast=int):
+    try:
+        value = cast(str(env.get(name, "")).strip())
+    except (TypeError, ValueError):
+        return default
+    return min(hi, max(lo, value))
+
+
+def ocr_settings_from_env(env: Optional[dict] = None) -> OcrSettings:
+    """OCR settings from the environment (see the table above); never raises."""
+    env = os.environ if env is None else env
+    raw_mode = str(env.get("CODEX_OCR", "") or "").strip().lower()
+    mode = "off" if raw_mode in _OCR_OFF_ALIASES else "auto"
+    lang = str(env.get("CODEX_OCR_LANG", "") or "").strip()
+    if not _LANG_RE.match(lang):
+        lang = _OCR_DEFAULT_LANG
+    return OcrSettings(
+        mode=mode,
+        languages=lang,
+        dpi=_env_number(env, "CODEX_OCR_DPI", _OCR_DEFAULT_DPI, _OCR_MIN_DPI, _OCR_MAX_DPI),
+        max_pages=_env_number(env, "CODEX_OCR_MAX_PAGES", _OCR_DEFAULT_MAX_PAGES, 0, 10_000),
+        max_seconds=_env_number(env, "CODEX_OCR_MAX_SECONDS", _OCR_DEFAULT_MAX_SECONDS, 0.0, 86_400.0,
+                                cast=float),
+    )
+
+
+@dataclass(frozen=True)
+class _OcrEngine:
+    tessdata: str
+    language: str                    # languages actually used, e.g. "eng+spa"
+    missing: tuple[str, ...] = ()    # requested languages without data
+
+
+def _find_ocr_engine(settings: OcrSettings) -> tuple[Optional[_OcrEngine], str]:
+    """Locate Tesseract's language data. Returns (engine, "") or (None, reason)."""
+    try:
+        tessdata = fitz.get_tessdata()
+    except Exception:
+        return None, "Tesseract OCR is not installed (no language data found)"
+    if not tessdata or not os.path.isdir(tessdata):
+        return None, "Tesseract language data folder not found"
+    wanted = settings.languages.split("+")
+    have = [lang for lang in wanted if os.path.isfile(os.path.join(tessdata, f"{lang}.traineddata"))]
+    if not have:
+        return None, f"no data for the OCR language(s) {settings.languages}"
+    return _OcrEngine(tessdata=tessdata, language="+".join(have),
+                      missing=tuple(lang for lang in wanted if lang not in have)), ""
+
+
+def _ocr_dpi(page: fitz.Page, dpi: int) -> int:
+    """``dpi``, lowered so the rendered page stays under ``_OCR_MAX_PIXELS``."""
+    area_in2 = max(page.rect.width, 1.0) * max(page.rect.height, 1.0) / (72.0 * 72.0)
+    cap = int((_OCR_MAX_PIXELS / area_in2) ** 0.5)
+    return max(1, min(dpi, cap))
+
+
+def _ocr_textpage_raw(page: fitz.Page, engine: _OcrEngine, dpi: int) -> dict:
+    """Rasterize the whole page and OCR it; PyMuPDF "rawdict" in page coordinates."""
+    tp = page.get_textpage_ocr(flags=_TEXT_FLAGS, language=engine.language,
+                               dpi=_ocr_dpi(page, dpi), full=True, tessdata=engine.tessdata)
+    return page.get_text("rawdict", textpage=tp, flags=_TEXT_FLAGS)
+
+
+def _sane_ocr_size(size: float, height: float) -> float:
+    """OCR font size: trust it when it agrees with the glyph box height, else use the height."""
+    if height > 0 and not (0.3 * height <= size <= 3.0 * height):
+        size = height
+    size = min(500.0, max(1.0, size))
+    return round(size * 2) / 2
+
+
+def _plain_span(s: Span) -> Span:
+    return Span(text=s.text, bbox=s.bbox, size=s.size, font="", bold=False, italic=False, color=None)
+
+
+def _lines_from_ocr(page: fitz.Page, engine: _OcrEngine, dpi: int = _OCR_DEFAULT_DPI) -> list[Line]:
+    """OCR text source: same fragment/line builder as the text layer, without style hints."""
+    raw = _ocr_textpage_raw(page, engine, dpi)
+    frags = _frags_from_rawdict(raw)
+    for f in frags:
+        for r in f.runs:
+            r.size = _sane_ocr_size(r.size, r.y1 - r.y0)
+            r.font, r.bold, r.italic, r.color = "", False, False, None
+    out: list[Line] = []
+    for ln in _build_lines(frags, page.number):
+        if not any(c.isalnum() for c in ln.text):
+            continue   # speckles, rules or borders read as punctuation
+        out.append(Line(spans=tuple(_plain_span(s) for s in ln.spans), bbox=ln.bbox,
+                        page_index=ln.page_index))
+    return out
+
+
+_WORD_RE = re.compile(r"^[^\w]*(?:[^\W\d_]+(?:['’\-][^\W\d_]+)*|\d+(?:[.,:/\-]\d+)*)[^\w]*$")
+
+
+def _ocr_low_confidence(lines: list[Line]) -> bool:
+    """Cheap stand-in for Tesseract's confidence (PyMuPDF does not expose it): a page
+    where most "words" are neither plain words nor numbers was probably misread."""
+    words = [w for ln in lines for w in ln.text.split()]
+    if len(words) < _OCR_LOW_CONF_MIN_WORDS:
+        return False
+    plausible = sum(1 for w in words if _WORD_RE.match(w))
+    return plausible / len(words) < _OCR_LOW_CONF_RATIO
+
+
+class _OcrRun:
+    """OCR state for one document: engine lookup (lazy), limits, and warning bookkeeping."""
+
+    def __init__(self, settings: OcrSettings):
+        self.settings = settings
+        self.engine: Optional[_OcrEngine] = None
+        self.unavailable_reason = ""
+        self._checked = False
+        self.attempted = 0
+        self.elapsed = 0.0
+        self.used: list[int] = []
+        self.no_text: list[int] = []
+        self.failed: list[int] = []
+        self.skipped: list[int] = []
+        self.unavailable: list[int] = []
+        self.low_confidence: list[int] = []
+
+    def read(self, page: fitz.Page) -> list[Line]:
+        if not self._checked:
+            self._checked = True
+            self.engine, self.unavailable_reason = _find_ocr_engine(self.settings)
+        if self.engine is None:
+            self.unavailable.append(page.number)
+            return []
+        if self.attempted >= self.settings.max_pages or self.elapsed >= self.settings.max_seconds:
+            self.skipped.append(page.number)
+            return []
+        self.attempted += 1
+        start = time.monotonic()
+        try:
+            lines = _lines_from_ocr(page, self.engine, self.settings.dpi)
+        except Exception:   # Tesseract/MuPDF error on this page: keep going without it
+            self.failed.append(page.number)
+            return []
+        finally:
+            self.elapsed += time.monotonic() - start
+        if not lines:
+            self.no_text.append(page.number)
+            return []
+        self.used.append(page.number)
+        if _ocr_low_confidence(lines):
+            self.low_confidence.append(page.number)
+        return lines
+
+    def warnings(self) -> list[str]:
+        out: list[str] = []
+        if self.unavailable:
+            out.append(f"ocr_unavailable: {self.unavailable_reason}; {_pages_label(self.unavailable)} "
+                       "could not be read (install tesseract-ocr to enable OCR)")
+        if self.engine is not None and self.engine.missing and self.attempted:
+            out.append(f"ocr_language_missing: no Tesseract data for {'+'.join(self.engine.missing)}; "
+                       f"OCR used {self.engine.language}")
+        if self.used:
+            out.append(f"ocr_used: {_pages_label(self.used)} read with OCR "
+                       "(text may contain recognition errors; no bold/italic)")
+        if self.low_confidence:
+            out.append(f"ocr_low_confidence: {_pages_label(self.low_confidence)} "
+                       "look misread (many unrecognisable words); check the scan quality")
+        if self.no_text:
+            out.append(f"ocr_no_text: OCR found no text on {_pages_label(self.no_text)}")
+        if self.failed:
+            out.append(f"ocr_failed: OCR raised an error on {_pages_label(self.failed)}")
+        if self.skipped:
+            out.append(f"ocr_skipped: {_pages_label(self.skipped)} not OCR'd (limit of "
+                       f"{self.settings.max_pages} pages / {self.settings.max_seconds:g} s per document)")
+        return out
 
 
 # --------------------------------------------------------------------------- images
@@ -653,15 +901,27 @@ def _image_placements(pdf: fitz.Document, page: fitz.Page) -> list[_Placement]:
     return out
 
 
+def _is_scan_of(bbox: BBox, share: float, ocr_lines: "list[Line] | tuple[Line, ...]") -> bool:
+    """On an OCR'd page: does this image hold the text OCR just read (the scan itself)?"""
+    if not ocr_lines or share < _OCR_SCAN_MIN_SHARE:
+        return False
+    inside = sum(1 for ln in ocr_lines
+                 if bbox.x0 <= ln.bbox.cx <= bbox.x1 and bbox.y0 <= ln.bbox.cy <= bbox.y1)
+    return inside / len(ocr_lines) >= _OCR_SCAN_LINE_SHARE
+
+
 def _extract_images(pdf: fitz.Document, page: fitz.Page, has_text: bool,
-                    cache: dict[tuple, Optional[tuple[bytes, int, int]]]) -> list[ImageRef]:
+                    cache: dict[tuple, Optional[tuple[bytes, int, int]]],
+                    ocr_lines: "list[Line] | tuple[Line, ...]" = ()) -> list[ImageRef]:
     """Raster images worth keeping, in top-to-bottom, left-to-right order.
 
     Skipped: images under ``_MIN_IMAGE_PX`` on either side, placements under
     ``_MIN_IMAGE_AREA_SHARE`` of the page area (icons, bullets, rules), and
     full-page backgrounds (>= ``_BACKGROUND_AREA_SHARE`` of the page) on pages
     that also have text. On a page *without* text, a full-page image is the
-    content itself (a scan) and is kept.
+    content itself (a scan) and is kept. On a page whose text came from OCR
+    (``ocr_lines``), the scan is dropped as well when it is placed with margins:
+    see ``_is_scan_of`` and the OCR notes above.
     """
     page_area = page.rect.width * page.rect.height
     kept: list[tuple[BBox, tuple[bytes, int, int]]] = []
@@ -670,6 +930,8 @@ def _extract_images(pdf: fitz.Document, page: fitz.Page, has_text: bool,
         if share < _MIN_IMAGE_AREA_SHARE:
             continue
         if has_text and share >= _BACKGROUND_AREA_SHARE:
+            continue
+        if _is_scan_of(pl.bbox, share, ocr_lines):
             continue
         if pl.key not in cache:
             try:
@@ -742,6 +1004,11 @@ def _ranges(pages: list[int]) -> str:
     return ", ".join(parts)
 
 
+def _pages_label(pages: list[int]) -> str:
+    """[0, 1, 2] -> "pages 1-3"; [4] -> "page 5"."""
+    return f"{'page' if len(pages) == 1 else 'pages'} {_ranges(pages)}"
+
+
 def _has_visible_content(page: fitz.Page) -> bool:
     """A textless page that still shows something (scan, outlined text) - not a blank page."""
     try:
@@ -754,7 +1021,10 @@ def _has_visible_content(page: fitz.Page) -> bool:
 
 # --------------------------------------------------------------------------- entry point
 
-def extract_document(pdf_path: Path | str) -> Document:
+def extract_document(pdf_path: Path | str, ocr_settings: Optional[OcrSettings] = None) -> Document:
+    """Extract a PDF. OCR settings default to the environment (``ocr_settings_from_env``)."""
+    settings = ocr_settings if ocr_settings is not None else ocr_settings_from_env()
+    ocr = _OcrRun(settings) if settings.mode == "auto" else None
     pages: list[Page] = []
     textless: list[int] = []
     blank: list[int] = []
@@ -762,8 +1032,9 @@ def extract_document(pdf_path: Path | str) -> Document:
     with fitz.open(str(pdf_path)) as pdf:
         meta = pdf.metadata or {}
         for page in pdf:
-            lines, source = _text_source_for_page(page)
-            images = _extract_images(pdf, page, has_text=bool(lines), cache=cache)
+            lines, source = _text_source_for_page(page, ocr)
+            images = _extract_images(pdf, page, has_text=bool(lines), cache=cache,
+                                     ocr_lines=lines if source == "ocr" else ())
             if source == "none":
                 (textless if images or _has_visible_content(page) else blank).append(page.number)
             pages.append(Page(index=page.number, width=page.rect.width, height=page.rect.height,
@@ -778,5 +1049,7 @@ def extract_document(pdf_path: Path | str) -> Document:
             label = "page" if len(textless) == 1 else "pages"
             warnings.append(f"no_text_layer: {label} {_ranges(textless)} contain no extractable text "
                             "(scanned or outlined text?); OCR is needed to recover it")
+    if ocr is not None:
+        warnings.extend(ocr.warnings())
     return Document(pages=tuple(pages), title=_clean_meta(meta.get("title")),
                     author=_clean_meta(meta.get("author")), warnings=tuple(warnings))
