@@ -93,7 +93,7 @@ Calls without the right privilege (anon calling `save_manifest`, or a client cal
 
 - **Deleting a book's images:**
     - Before the editor deletes a book row, it removes `<owner>/<book>/` from `book_images` through the Storage API: `supabase.storage.from('book_images').remove([...paths])`. The paths come from `list()` over each `p<N>/` folder.
-    - Always delete through the Storage API. Deleting rows in `storage.objects` directly (SQL, or cascades) removes only the metadata and can leave the files behind in the underlying object store.
+    - Always delete through the Storage API. Supabase Storage refuses plain SQL deletes on `storage.objects` (trigger `protect_objects_delete`, unless `storage.allow_delete_query` is set). Removing the rows that way would also leave the files behind in the underlying object store.
     - Deleting a book row does not remove its images.
 
 ## Known gaps (accepted)
