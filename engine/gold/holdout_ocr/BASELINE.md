@@ -42,3 +42,15 @@ set: holdout_ocr
 
 Legend: text = word-multiset F1 (recall/precision); seg = block-boundary F1 (precision/recall); head = heading F1 with level (precision/recall); order = share of block pairs in correct order. See engine/gold/README.md.
 ```
+
+## v2 + OCR (Phase 1c final), 2026-12-16
+
+Scored after the OCR structure fixes, with Tesseract via PyMuPDF (eng+spa language data). MEAN (labelled), 8 docs:
+
+| text F1 | seg F1 | head F1 | list F1 | img F1 | order |
+|---|---|---|---|---|---|
+| 0.997 (0.997/0.998) | 0.995 (0.990/1.000) | 1.000 | 0.950 | n/a | 1.000 |
+
+Progression: no OCR 0.104 text F1; first OCR pass text 0.989, seg 0.865, head 0.851, list 0.536, order 0.978.
+Retired into the regression suite (CI `ocr` job; see thresholds.json). Two diagnosis rounds used
+general failure categories from this set, so it is no longer a blind test.

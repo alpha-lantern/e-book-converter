@@ -185,6 +185,7 @@ Rules:
   layout heuristics), generate a *fresh* holdout set with new cases, keep it out of the parser
   authors' hands until that phase ends, then retire it into the regression suite the same way.
   The Phase 1 holdout (`ho01`-`ho12`) was retired this way on 2026-12-15.
+  The Phase 1c OCR holdout (`hoc01`-`hoc08`) was retired on 2026-12-16 (gated in CI's `ocr` job).
   `scoring.run(..., doc_set="holdout")` does the same from Python. Private documents are never
   discovered for the holdout set. Its `MEAN (labelled)` is a separate number and is never mixed
   with the gold aggregate.

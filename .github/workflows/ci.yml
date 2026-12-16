@@ -68,6 +68,9 @@ jobs:
           CODEX_REQUIRE_TESSERACT: '1'
         run: python -m pytest engine/tests/test_pipeline_ocr.py engine/tests/test_ocr_structure.py -q -rs
 
+      - name: OCR quality gate (holdout_ocr)
+        run: python scripts/check_scores.py --set holdout_ocr
+
   contract:
     name: Manifest contract (Python <-> TypeScript)
     runs-on: ubuntu-latest

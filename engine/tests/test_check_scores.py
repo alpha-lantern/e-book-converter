@@ -79,8 +79,13 @@ def test_missing_set_in_thresholds_is_an_error(tmp_path):
     assert check_scores.main(["--set", "holdout", "--thresholds", str(path)], scorer=lambda *a: _agg()) == 2
 
 
-def test_committed_thresholds_are_valid_and_cover_both_sets():
+def test_committed_thresholds_are_valid_and_cover_every_set():
     data = check_scores.load_thresholds()
-    assert set(data["sets"]) == {"gold", "holdout"}
-    for minimums in data["sets"].values():
-        assert set(minimums) == set(data["acceptance_targets"])
+    assert set(data["sets"]) == set(check_scores.SETS)
+    assert set(check_scores.DEFAULT_SETS) == {"gold", "holdout"}
+    for name, minimums in data["sets"].items():
+        if name == "holdout_ocr":
+            # scanned pages have no raster figures to score, so images are not gated
+            assert set(minimums) == set(data["acceptance_targets"]) - {"image_f1"}
+        else:
+            assert set(minimums) == set(data["acceptance_targets"])

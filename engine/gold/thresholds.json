@@ -1,11 +1,11 @@
 {
-  "_comment": "Minimum MEAN (labelled) metrics for scripts/check_scores.py (the CI quality gate). Set about 0.02 below the v2 results at the end of Phase 1, never below acceptance_targets. Raise them when the parser improves; lower them only with a written reason in the commit message.",
+  "_comment": "Minimum MEAN (labelled) metrics for scripts/check_scores.py (the CI quality gate). Set about 0.02 below the v2 results at the end of Phase 1, never below acceptance_targets. Raise them when the parser improves; lower them only with a written reason in the commit message. holdout_ocr (retired 2026-12-16 after Phase 1c) needs Tesseract language data and is checked only by CI's ocr job; it has no images, so image_f1 is not gated.",
   "acceptance_targets": {
     "text_f1": 0.99,
-    "segmentation_f1": 0.90,
-    "heading_f1": 0.90,
-    "list_f1": 0.80,
-    "image_f1": 0.90,
+    "segmentation_f1": 0.9,
+    "heading_f1": 0.9,
+    "list_f1": 0.8,
+    "image_f1": 0.9,
     "order": 0.98
   },
   "sets": {
@@ -23,6 +23,13 @@
       "heading_f1": 0.95,
       "list_f1": 0.98,
       "image_f1": 0.98,
+      "order": 0.98
+    },
+    "holdout_ocr": {
+      "text_f1": 0.99,
+      "segmentation_f1": 0.97,
+      "heading_f1": 0.97,
+      "list_f1": 0.93,
       "order": 0.98
     }
   }
