@@ -481,12 +481,12 @@ SELECT throws_ok($$
   VALUES ('book_images', '11111111-1111-4111-8111-111111111111/aaaaaaaa-0000-4000-8000-000000000001/p1/evil.webp')
 $$, '42501', NULL, 'owner cannot upload into book_images');
 RESET ROLE;
--- Direct SQL deletes on storage.objects are blocked by Storage itself, so the
--- "no client writes" rule is checked on the policies: none but SELECT mention book_images.
+-- Uploads stay service_role only: no INSERT/UPDATE/ALL policy mentions book_images.
+-- (Owner DELETE is allowed since 20261217000000; see book_images_and_backfill.test.sql.)
 SELECT is((SELECT count(*)::int FROM pg_policies
-            WHERE schemaname = 'storage' AND tablename = 'objects' AND cmd <> 'SELECT'
+            WHERE schemaname = 'storage' AND tablename = 'objects' AND cmd IN ('INSERT', 'UPDATE', 'ALL')
               AND (COALESCE(qual, '') LIKE '%book_images%' OR COALESCE(with_check, '') LIKE '%book_images%')),
-          0, 'no INSERT/UPDATE/DELETE policy exists for book_images (service_role only)');
+          0, 'no INSERT/UPDATE policy exists for book_images (service_role only)');
 SET LOCAL ROLE anon;
 SELECT set_config('request.jwt.claims', '{"role":"anon"}', true);
 SELECT is((SELECT count(*)::int FROM storage.objects WHERE bucket_id = 'book_images'),

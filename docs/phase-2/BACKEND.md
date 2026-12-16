@@ -16,9 +16,10 @@ This file covers the backend part of [CONTRACTS.md](CONTRACTS.md) sections 2 and
 | `record_parse_version(p_book_id, p_version, p_manifest, p_parser_version)` | The parser's atomic commit. `service_role` only. |
 | `codex_manifest_schema()` | Holds the embedded JSON Schema (see "Schema drift" below). |
 | `codex_manifest_problem(jsonb)` | Runs the section 2 rules and the pg_jsonschema check. Returns NULL when the manifest is OK, otherwise a reason. |
-| bucket `book_images` | Private, 10 MB per file, webp/png/jpeg only. Owners can SELECT under `<owner_id>/`. Only service_role writes. |
+| bucket `book_images` | Private, 10 MB per file, webp/png/jpeg only. Owners can SELECT and DELETE under `<owner_id>/` (DELETE since `20261217000000`). Only service_role uploads. |
 | view `published_books` | Public columns of published books. anon and authenticated can SELECT it. anon no longer has SELECT on `books`. |
 | `book_is_published(uuid)` | SECURITY DEFINER helper used by the public `codex_manifests` and `widgets` policies, since anon can no longer read `books`. |
+| `private.backfill_manifest_versions()` | Backfills manifests into version 1. Idempotent, and no client role can execute it (`20261217000000`). |
 | realtime | `books` is in `supabase_realtime`. RLS limits each owner to their own rows. |
 
 ## RPC errors
@@ -90,6 +91,11 @@ Calls without the right privilege (anon calling `save_manifest`, or a client cal
     - When `CODEX_REQUIRE_PAID_ENHANCER` is `true` and `CODEX_GEMINI_TIER` is not `paid`, the enhancer is skipped with a warning. The book still converts without it.
     - `GEMINI_API_KEY` (repo secret) is given only to the "Run Parser with AI enhancer" step, which runs only when enhancing.
 
+- **Deleting a book's images:**
+    - Before the editor deletes a book row, it removes `<owner>/<book>/` from `book_images` through the Storage API: `supabase.storage.from('book_images').remove([...paths])`. The paths come from `list()` over each `p<N>/` folder.
+    - Always delete through the Storage API. Deleting rows in `storage.objects` directly (SQL, or cascades) removes only the metadata and can leave the files behind in the underlying object store.
+    - Deleting a book row does not remove its images.
+
 ## Known gaps (accepted)
 
 - **Published books lose their images in the dynamic reader until Phase 3.**
@@ -97,7 +103,11 @@ Calls without the right privilege (anon calling `save_manifest`, or a client cal
     - Phase 3's publish step closes this gap before anything ships. Nothing is public yet.
 - **OCR progress is not reported live.** OCR runs inside the conversion step, and that step has no Supabase secrets by design. The "Converting" text mentions OCR instead.
 - **`published_books` runs with the view owner's rights** (`security_invoker = false`). This is on purpose, because anon has no SELECT on `books`. The Supabase linter flags it as a "security definer view".
-- **The backfill leaves some image srcs alone.** It rewrites only srcs that are this book's own public `book_assets` URLs. The migration prints a NOTICE listing books whose srcs did not match. Those books can't be saved until the block is fixed or the book is re-parsed.
+- **The backfill leaves some image srcs alone.** It rewrites only srcs that are this book's own public `book_assets` URLs.
+    - `private.backfill_manifest_versions()` returns `unmatched_srcs = true` for the books whose srcs did not match, and lists them in a NOTICE.
+    - Those books can't be saved until the block is fixed or the book is re-parsed.
+    - `20261216000000` runs the backfill inline. `20261217000000` calls the function again, which is a no-op once everything is backfilled.
+    - Its behaviour on real rows is covered by `supabase/tests/database/book_images_and_backfill.test.sql`.
 
 ## Schema drift check
 
@@ -138,7 +148,7 @@ deno test supabase/functions/trigger-parser/validation_test.ts
 Run these from your own linked checkout.
 
 1. **pg_jsonschema:** check that it is available (Dashboard → Database → Extensions). The migration enables it in schema `extensions`.
-2. **Migration:** `supabase db push`. Save the output and look for the backfill NOTICE. Run this right before step 3. Once the migration is applied, anon can no longer read `books`, so the reader's public paths must already use `published_books` (agent A's reader change).
+2. **Migrations:** `supabase db push` applies `20261216000000` and `20261217000000`. Save the output and look for the backfill NOTICE. Run this right before step 3. Once the migration is applied, anon can no longer read `books`, so the reader's public paths must already use `published_books` (agent A's reader change).
 3. **Reader:** deploy the reader change at the same time as step 2.
 4. **Image backfill:**
     - Dry run first: `NEXT_PUBLIC_SUPABASE_URL=… SUPABASE_SERVICE_ROLE_KEY=… python supabase/scripts/backfill_book_images.py --i-know-this-is-production`.
