@@ -185,7 +185,7 @@ def _build_cli_enhancer(mode: str, model: Optional[str], pipeline: Optional[str]
         raise typer.BadParameter(f"must be one of {', '.join(ENHANCE_MODES)}", param_hint="--enhance")
     if mode == "none":
         if model:
-            raise typer.BadParameter("needs --enhance simulated or anthropic", param_hint="--enhance-model")
+            raise typer.BadParameter("needs --enhance simulated, anthropic or gemini", param_hint="--enhance-model")
         return None
     if (pipeline or default_pipeline()) != "v2":
         raise typer.BadParameter("the AI enhancer needs the v2 pipeline (not --pipeline v1)",
