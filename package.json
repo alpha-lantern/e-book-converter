@@ -5,7 +5,8 @@
   "workspaces": [
     "packages/*",
     "reader",
-    "editor"
+    "editor",
+    "e2e"
   ],
   "engines": {
     "node": ">=22.12.0"
