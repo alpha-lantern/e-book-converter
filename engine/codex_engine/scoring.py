@@ -6,7 +6,7 @@ e.g. a future AI enhancer pass) against hand-specified ground truth in ``engine/
 See ``engine/gold/README.md`` for the ground-truth format and metric definitions.
 
 Run:  ./dev score [--json] [--doc ID ...] [--no-private] [--set {gold,holdout}]
-                  [--pipeline {v1,v2}] [--enhance {none,simulated,anthropic}]
+                  [--pipeline {v1,v2}] [--enhance {none,simulated,anthropic,gemini}]
   or  PYTHONPATH=engine python -m codex_engine.scoring [--json]
 """
 from __future__ import annotations
@@ -508,10 +508,11 @@ def main(argv: Optional[list[str]] = None) -> int:
                     help="skip documents auto-discovered in <gold-dir>/private/")
     ap.add_argument("--pipeline", choices=["v1", "v2"], default=None,
                     help="parser pipeline to score (default: $CODEX_PIPELINE or v2)")
-    ap.add_argument("--enhance", choices=["none", "simulated", "anthropic"], default="none",
-                    help="optional AI enhancer stage (v2 only). 'anthropic' sends block text to the "
-                         "Claude API (private/ docs too, unless --no-private) and needs ANTHROPIC_API_KEY "
-                         "(default: none)")
+    from .pipeline.enhance import ENHANCE_MODES
+    ap.add_argument("--enhance", choices=list(ENHANCE_MODES), default="none",
+                    help="optional AI enhancer stage (v2 only). 'anthropic' / 'gemini' send block text "
+                         "to the Claude / Gemini API (private/ docs too, unless --no-private) and need "
+                         "an API key; 'gemini' on the free tier requires --no-private (default: none)")
     ap.add_argument("--set", dest="doc_set", choices=SETS, default="gold",
                     help="document set: gold (default) or holdout (<gold-dir>/holdout; no private docs)")
     args = ap.parse_args(argv)
@@ -525,8 +526,14 @@ def main(argv: Optional[list[str]] = None) -> int:
         if args.pipeline == "v1":
             ap.error("--enhance needs --pipeline v2")
         from .pipeline import run as run_v2
-        from .pipeline.enhance import EnhancerUnavailable, build_enhancer
+        from .pipeline.enhance import EnhancerUnavailable, build_enhancer, gemini_tier
         try:
+            # Free-tier Gemini data may be used by Google: never send private/ docs there.
+            if (args.enhance == "gemini" and not args.no_private and args.doc_set == "gold"
+                    and gemini_tier() != "paid"):
+                ap.error("--enhance gemini on the free tier may let Google use the text it is sent; "
+                         "add --no-private (private/ docs hold client books), or set "
+                         "CODEX_GEMINI_TIER=paid when using a paid-tier key")
             enhancer = build_enhancer(args.enhance)
         except EnhancerUnavailable as exc:
             ap.error(f"--enhance {args.enhance}: {exc}")

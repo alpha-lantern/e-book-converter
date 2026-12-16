@@ -33,7 +33,7 @@ An optional AI enhancer stage can run between structure and assemble; it is off 
 
 ### AI enhancer (optional, off by default)
 
-`--enhance anthropic` asks an Anthropic Claude model to fix structural mistakes (split paragraphs, missed headings or list items, leftover running heads). The model only returns operations on existing blocks and cannot change the text. It is **off by default**: block text is sent to Anthropic only when you enable it, using your own `ANTHROPIC_API_KEY`. The hosted parse workflow does not use it. `--enhance simulated` is an offline stand-in for testing. Privacy, cost and the planned per-book opt-in are described in [`docs/ai_enhancer.md`](docs/ai_enhancer.md).
+`--enhance anthropic` asks an Anthropic Claude model to fix structural mistakes (split paragraphs, missed headings or list items, leftover running heads). The model only returns operations on existing blocks and cannot change the text. It is **off by default**: block text is sent to Anthropic only when you enable it, using your own `ANTHROPIC_API_KEY`. The hosted parse workflow does not use it. `--enhance gemini` does the same with Google Gemini (`GEMINI_API_KEY`); on Gemini's free tier Google may use the text to improve its products, so never use it for client books. `--enhance simulated` is an offline stand-in for testing. Privacy, cost and the planned per-book opt-in are described in [`docs/ai_enhancer.md`](docs/ai_enhancer.md).
 
 ## Architecture
 
