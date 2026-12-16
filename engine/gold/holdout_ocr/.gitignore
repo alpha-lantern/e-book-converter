@@ -1,0 +1,11 @@
+# The root .gitignore ignores every *.pdf (this repository is public). The OCR holdout PDFs are
+# synthetic, written by generate.py, and allowlisted BY NAME so that any other PDF dropped
+# here is still ignored. Add new ones here when generate.py grows.
+!pdfs/hoc01_clean_prose.pdf
+!pdfs/hoc02_spanish_noise.pdf
+!pdfs/hoc03_rotated_lists.pdf
+!pdfs/hoc04_two_column.pdf
+!pdfs/hoc05_recipe.pdf
+!pdfs/hoc06_low_quality.pdf
+!pdfs/hoc07_mixed_layer.pdf
+!pdfs/hoc08_outlined_text.pdf

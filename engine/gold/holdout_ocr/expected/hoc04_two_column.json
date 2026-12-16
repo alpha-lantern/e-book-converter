@@ -1,0 +1,87 @@
+{
+  "format_version": 1,
+  "id": "hoc04_two_column",
+  "pdf": "pdfs/hoc04_two_column.pdf",
+  "source": "synthetic OCR holdout (engine/gold/holdout_ocr/generate.py)",
+  "description": "Two-column scanned article (A4, 200 DPI, slight blur, light noise) under a full-width title and italic standfirst.",
+  "notes": "Image-only page. Read the full-width title and standfirst first, then column 1 top to bottom, then column 2. The paragraph that crosses from column 1 to column 2 is one block (see 'split_across_columns').",
+  "pages": 1,
+  "ocr_pages": [
+    1
+  ],
+  "page_modes": [
+    {
+      "scan": {
+        "dpi": 200,
+        "jpeg_quality": 80,
+        "blur_px": 0.5,
+        "noise": 12
+      }
+    }
+  ],
+  "blocks": [
+    {
+      "type": "h1",
+      "text": "Sharing the Kitchen Calendar"
+    },
+    {
+      "type": "p",
+      "text": "A report from three households that tried one shared calendar for a season."
+    },
+    {
+      "type": "h2",
+      "text": "The Setup"
+    },
+    {
+      "type": "p",
+      "text": "Each household hung a paper calendar on the kitchen wall and agreed on three colours: one for appointments, one for school and one for chores. Every adult could write on it, and nobody was allowed to cross out another person's entry."
+    },
+    {
+      "type": "p",
+      "text": "The first week was messy. Entries overlapped, handwriting varied, and one family discovered that two people had booked the car for the same afternoon. By the second week the colours had settled and the conflicts were visible days in advance."
+    },
+    {
+      "type": "h2",
+      "text": "What Worked"
+    },
+    {
+      "type": "p",
+      "text": "The calendar made invisible work visible. Collecting a prescription or returning a library book suddenly had a place and a name next to it, which made it easier to share without long conversations."
+    },
+    {
+      "type": "p",
+      "text": "Children read the calendar more than expected. Several of them began adding their own football matches and birthday parties, which saved their parents a surprising number of last-minute phone calls."
+    },
+    {
+      "type": "h2",
+      "text": "What Did Not"
+    },
+    {
+      "type": "p",
+      "text": "Paper does not travel. When plans changed during the day, the calendar on the wall was already out of date, so two of the households added a photo of it to their family chat every Sunday evening."
+    },
+    {
+      "type": "p",
+      "text": "Space was the other limit. A month has room for only a few words per day, and busy weeks turned into a crowded grid of initials and arrows that only its author could decode."
+    },
+    {
+      "type": "h2",
+      "text": "What Comes Next"
+    },
+    {
+      "type": "p",
+      "text": "All three households will keep a calendar on the wall, because it is the one place everyone walks past at breakfast. Two of them will also try a shared digital calendar that mirrors the paper one, with a single adult responsible for copying entries across each evening."
+    },
+    {
+      "type": "p",
+      "text": "The rule about never crossing out someone else's entry will stay. It was the simplest rule of the experiment and, according to every adult involved, the one that prevented the most arguments."
+    },
+    {
+      "type": "p",
+      "text": "A follow-up report in the spring will compare how many appointments were missed in each household before and after the change, and whether the children kept adding their own plans once the novelty had worn off."
+    }
+  ],
+  "split_across_columns": [
+    9
+  ]
+}

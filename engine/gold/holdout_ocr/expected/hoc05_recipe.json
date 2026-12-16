@@ -1,0 +1,84 @@
+{
+  "format_version": 1,
+  "id": "hoc05_recipe",
+  "pdf": "pdfs/hoc05_recipe.pdf",
+  "source": "synthetic OCR holdout (engine/gold/holdout_ocr/generate.py)",
+  "description": "Recipe page scanned at 200 DPI with mild blur and JPEG compression: title, intro, ingredient bullets, numbered steps and a bold run-in tip.",
+  "notes": "Image-only page. Ingredient lines start with quantities ('250 g', '1 onion', '1.2 litres'); these are part of the li text, only the bullet and the step numbers '1.' are markers. 'Tip:' is a bold run-in label inside the final paragraph, not a heading.",
+  "pages": 1,
+  "ocr_pages": [
+    1
+  ],
+  "page_modes": [
+    {
+      "scan": {
+        "dpi": 200,
+        "jpeg_quality": 55,
+        "blur_px": 0.6,
+        "noise": 10
+      }
+    }
+  ],
+  "blocks": [
+    {
+      "type": "h1",
+      "text": "Weeknight Lentil Soup"
+    },
+    {
+      "type": "p",
+      "text": "Serves four. Ready in about forty minutes, most of which needs no attention at all."
+    },
+    {
+      "type": "h2",
+      "text": "Ingredients"
+    },
+    {
+      "type": "li",
+      "text": "250 g red lentils, rinsed"
+    },
+    {
+      "type": "li",
+      "text": "1 onion and 2 carrots, finely chopped"
+    },
+    {
+      "type": "li",
+      "text": "2 cloves of garlic"
+    },
+    {
+      "type": "li",
+      "text": "1 tin of chopped tomatoes"
+    },
+    {
+      "type": "li",
+      "text": "1.2 litres of vegetable stock"
+    },
+    {
+      "type": "li",
+      "text": "A pinch of cumin, salt and pepper"
+    },
+    {
+      "type": "h2",
+      "text": "Method"
+    },
+    {
+      "type": "li",
+      "text": "Soften the onion and carrots in a little oil over a medium heat for eight minutes."
+    },
+    {
+      "type": "li",
+      "text": "Add the garlic and cumin and stir for one minute, until fragrant."
+    },
+    {
+      "type": "li",
+      "text": "Pour in the lentils, tomatoes and stock, bring to the boil, then simmer for twenty minutes until the lentils have collapsed."
+    },
+    {
+      "type": "li",
+      "text": "Season to taste and blend half of the soup if you prefer a thicker texture."
+    },
+    {
+      "type": "p",
+      "text": "Tip: the soup freezes well for up to three months, so a double batch saves a whole evening later."
+    }
+  ]
+}

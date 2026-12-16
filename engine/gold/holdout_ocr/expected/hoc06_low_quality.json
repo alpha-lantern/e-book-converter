@@ -1,0 +1,54 @@
+{
+  "format_version": 1,
+  "id": "hoc06_low_quality",
+  "pdf": "pdfs/hoc06_low_quality.pdf",
+  "source": "synthetic OCR holdout (engine/gold/holdout_ocr/generate.py)",
+  "description": "Low-quality scan (Letter, 150 DPI) on grey paper with blur, noise and heavy JPEG artifacts; 12pt Times body text stays legible.",
+  "notes": "Image-only page. Paper is mid grey and ink dark grey, so binarisation must adapt. There is no page furniture; every word on the page is content.",
+  "pages": 1,
+  "ocr_pages": [
+    1
+  ],
+  "page_modes": [
+    {
+      "scan": {
+        "dpi": 150,
+        "jpeg_quality": 30,
+        "blur_px": 0.7,
+        "noise": 30,
+        "paper_grey": 200,
+        "ink_grey": 40
+      }
+    }
+  ],
+  "blocks": [
+    {
+      "type": "h1",
+      "text": "Notes from the Allotment"
+    },
+    {
+      "type": "p",
+      "text": "The council allotment at the end of our road has forty plots, a shared shed and a water tank that fills from the roof of the shed. Most plot holders visit twice a week in summer and hardly at all between November and February."
+    },
+    {
+      "type": "p",
+      "text": "This year the committee asked every holder to write down what they planted and when, so that newcomers could learn from a full season of notes rather than from guesswork."
+    },
+    {
+      "type": "h2",
+      "text": "Spring"
+    },
+    {
+      "type": "p",
+      "text": "Potatoes went in during the first warm week of April, followed by broad beans and a row of onion sets. Two plots lost their early lettuce to a late frost, which is now a standing joke at the shed."
+    },
+    {
+      "type": "h2",
+      "text": "Summer"
+    },
+    {
+      "type": "p",
+      "text": "The water tank ran dry twice in July. After the second time, the holders agreed on a simple rota for evening watering, and nobody has carried a full can from the street tap since."
+    }
+  ]
+}
