@@ -19,7 +19,7 @@ type LoadState =
   | { kind: 'not_found' }
   | { kind: 'not_ready'; book: BookDetails }
   | { kind: 'error'; message: string }
-  | { kind: 'ready'; book: BookDetails; loaded: LoadedManifest; versions: VersionInfo[] };
+  | { kind: 'ready'; book: BookDetails; loaded: LoadedManifest; versions: VersionInfo[]; loadKey: number };
 
 export function Editor() {
   const { bookId = '' } = useParams();
@@ -32,6 +32,8 @@ export function Editor() {
   const [restoring, setRestoring] = useState(false);
   const [notice, setNotice] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
+  // The canvas remounts on every (re)load, but not when a save changes the version number.
+  const loadCount = useRef(0);
 
   const load = useCallback(
     async (version?: number) => {
@@ -42,7 +44,14 @@ export function Editor() {
           return;
         }
         const [loaded, versions] = await Promise.all([backend.getManifest(bookId, version), backend.listVersions(bookId)]);
-        setState({ kind: 'ready', book, loaded: { ...loaded, manifest: ensureBlockIds(loaded.manifest) }, versions });
+        loadCount.current += 1;
+        setState({
+          kind: 'ready',
+          book,
+          loaded: { ...loaded, manifest: ensureBlockIds(loaded.manifest) },
+          versions,
+          loadKey: loadCount.current,
+        });
       } catch (err) {
         if (err instanceof BackendError && err.code === 'not_found') setState({ kind: 'not_found' });
         else setState({ kind: 'error', message: 'This book could not be opened. Check your connection and try again.' });
@@ -118,7 +127,7 @@ export function Editor() {
     );
   }
 
-  const { book, loaded, versions } = state;
+  const { book, loaded, versions, loadKey } = state;
   const blocks = loaded.manifest.blocks ?? [];
   const saveText = saveStateText(saveState);
 
@@ -186,13 +195,17 @@ export function Editor() {
         )}
         <div className={cx('min-w-0 bg-white', preview && 'mx-auto w-full max-w-4xl')}>
           <Canvas
-            key={`${loaded.version}`}
+            key={loadKey}
             backend={backend}
             bookId={bookId}
             loaded={loaded}
             preview={preview}
             onSaveState={setSaveState}
             onSaved={onSaved}
+            onReload={() => {
+              setSaveState({ kind: 'idle' });
+              void load();
+            }}
           />
         </div>
         {!preview && (
