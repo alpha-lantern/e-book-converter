@@ -242,11 +242,10 @@ def _recipe_pages():
     return [p1, p2]
 
 
-def _columns_page():
+def _columns_page(gutter=22.0, title="Notes from the Garden"):
     def p(flow):
         top = flow()
-        top.heading(1, "Notes from the Garden")
-        gutter = 22
+        top.heading(1, title)
         mid = (W - 2 * MARGIN - gutter) / 2
         left = flow(MARGIN, MARGIN + mid, top.y + 6)
         right = flow(MARGIN + mid + gutter, W - MARGIN, top.y + 6)
@@ -287,6 +286,7 @@ DOCS = {
                                           heads=(20.0, 15.0, 12.5), body=10.5)),
     "columns": (_columns_page, Style(justify=True)),
     "spanish": (_spanish_page, Style(bullet="•")),
+    "narrow_gutter": (lambda: _columns_page(gutter=13.0, title="Garden Notes"), Style(justify=True)),
 }
 
 VARIANTS = {

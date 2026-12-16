@@ -745,10 +745,9 @@ _INK_LEVEL = 150                # grey level below which a pixel counts as ink
 _NONZERO_LUT = [0] + [255] * 255
 _EM_CAP = 0.69                  # glyph tops above the baseline, in em (typical book faces)
 _EM_ASC = 0.71
-_EM_T = 0.60
-_EM_X = 0.48
 _EM_TALL_TOP = 0.73
 _EM_DOT = 0.69                  # top of the dot of i / j
+_OCR_FACE_MIN_SAMPLES = 8       # words needed to calibrate x-height / "t" height on a page
 _EM_DESC = 0.21                 # descender depth below the baseline
 _EM_BOX_TOP, _EM_BOX_BOTTOM = 0.80, 0.22
 _OCR_MIN_SPACE_EM = 0.12
@@ -758,12 +757,14 @@ _OCR_SPACE_OF_LETTER_GAP = 1.6
 _OCR_LINE_SPLIT_EM = 1.5       # a gap this wide inside a Tesseract line is a gutter, not a space
 _OCR_GUTTER_MIN_EM = 0.8        # a narrower gap is a gutter when the page is blank above and
 _OCR_GUTTER_REACH_EM = 3.0      # below it, this far (em) from the line
+_OCR_BLANK_INK_SHARE = 0.01     # "blank": at most this share of inked pixels (dust)
 _OCR_OVERLAP_SHARE = 0.7       # a line this much inside a longer one is a double reading
+_OCR_DUST_EM = 0.06            # a non-alphanumeric "word" with less ink than this (em) both ways is dust
 _OCR_DUST_MAX_CHARS = 3         # a line this short ...
 _OCR_DUST_SIZE_RATIO = 0.5      # ... and smaller than this x the page's typical size is dust
 _TALL_SYMBOLS = frozenset("()[]{}|/\\")
-_NO_SPACE_BEFORE = frozenset(".,;:!?)]}%»”’'\"")
-_NO_SPACE_AFTER = frozenset("([{«“‘¿¡$€£")
+_NO_SPACE_BEFORE = frozenset(".,;:!?)]}%»”’'\"-–/")
+_NO_SPACE_AFTER = frozenset("([{«“‘¿¡$€£'’-–/")
 _HELV: Optional[fitz.Font] = None
 _HELV_WIDTHS: dict[str, float] = {}
 
@@ -782,7 +783,15 @@ def _helv_width(c: str) -> float:
     return w
 
 
-def _glyph_extent(c: str) -> Optional[tuple[float, float]]:
+@dataclass(frozen=True)
+class _Face:
+    """Glyph heights in em that vary most between typefaces (x-height, height of "t");
+    calibrated per page by ``_calibrate_face``."""
+    x: float = 0.48
+    t: float = 0.60
+
+
+def _glyph_extent(c: str, face: _Face = _Face()) -> Optional[tuple[float, float]]:
     """(top, bottom) of a character's ink relative to the baseline, in em, for a typical
     book face; None for characters that say nothing reliable (accents, symbols)."""
     if c in _TALL_SYMBOLS:
@@ -798,17 +807,17 @@ def _glyph_extent(c: str) -> Optional[tuple[float, float]]:
     if c in "bdfhkl":
         return _EM_ASC, 0.0
     if c == "t":
-        return _EM_T, 0.0
+        return face.t, 0.0
     if c in "gpqy":
-        return _EM_X, -_EM_DESC
+        return face.x, -_EM_DESC
     if c.isalpha():
-        return _EM_X, 0.0            # i/j: see _word_metrics
+        return face.x, 0.0           # i/j: see _word_metrics
     return None
 
 
-def _word_metrics(word: str) -> Optional[tuple[float, float, float]]:
+def _word_metrics(word: str, face: _Face = _Face()) -> Optional[tuple[float, float, float]]:
     """(ink height in em, descender depth in em, reliability weight) of a word, or None."""
-    ext = [e for e in (_glyph_extent(c) for c in word) if e is not None]
+    ext = [e for e in (_glyph_extent(c, face) for c in word) if e is not None]
     if not ext or any(not c.isascii() and c.isalpha() for c in word) or any(c in ",;" for c in word):
         if not ext:
             return None
@@ -816,9 +825,12 @@ def _word_metrics(word: str) -> Optional[tuple[float, float, float]]:
     else:
         weight_scale = 1.0
     top = max(t for t, _ in ext)
-    if any(c in "ij" for c in word) and top >= _EM_T:
+    if any(c in "ij" for c in word) and top >= face.t:
         # The dot of i/j is detached, but taller letters in the word bridge the rows
-        # between dot and stem, so the measured ink reaches the top of the dot.
+        # between dot and stem, so the measured ink reaches the top of the dot ("t" may
+        # or may not reach the dot: such a word is a poor witness).
+        if top < _EM_DOT:
+            weight_scale *= 0.2
         top = max(top, _EM_DOT)
     bottom = min(b for _, b in ext)
     if "j" in word:
@@ -883,13 +895,15 @@ class _OcrRaster:
             return None
 
     def blank(self, x0: float, y0: float, x1: float, y1: float) -> bool:
-        """No ink at all in the page rectangle (clipped to the page)."""
+        """(Almost) no ink in the page rectangle, clipped to the page: dust specks allowed,
+        a stroke of a letter is not."""
         W, H = self.ink.size
         px0, px1 = max(0, int(x0 * self.sx)), min(W, int(math.ceil(x1 * self.sx)))
         py0, py1 = max(0, int(y0 * self.sy)), min(H, int(math.ceil(y1 * self.sy)))
         if px1 <= px0 or py1 <= py0:
             return False
-        return self.ink.crop((px0, py0, px1, py1)).getbbox() is None
+        inked = self.ink.crop((px0, py0, px1, py1)).histogram()[255]
+        return inked <= _OCR_BLANK_INK_SHARE * (px1 - px0) * (py1 - py0)
 
     @staticmethod
     def _profile(img: Image.Image, rows: bool) -> list[bool]:
@@ -951,6 +965,14 @@ class _OcrRaster:
             segs.pop(0)
         while len(segs) > 1 and speck(segs[-1]):
             segs.pop()
+
+        def dust(seg: tuple[int, int]) -> bool:
+            """A dust dot inside the word: tiny in both directions (it would split a gap)."""
+            if seg[1] - seg[0] > 0.12 * band.height:
+                return False
+            rows_ = [i for i, v in enumerate(self._profile(band.crop((seg[0], 0, seg[1], band.height)), rows=True)) if v]
+            return not rows_ or rows_[-1] + 1 - rows_[0] < 0.15 * band.height
+        segs = [segs[0]] + [g for g in segs[1:-1] if not dust(g)] + ([segs[-1]] if len(segs) > 1 else [])
         c0, c1 = segs[0][0], segs[-1][1]
         gaps = [((px0 + a[1]) / self.sx, (px0 + b[0]) / self.sx) for a, b in zip(segs, segs[1:])]
         if c0 > 0 or c1 < band.width:   # rows of the trimmed ink only
@@ -1077,23 +1099,67 @@ def _split_words(words: list[_OcrWord], size: float, thr: float) -> list[_OcrWor
     return out
 
 
-def _word_size(w: _OcrWord, skew: float = 0.0) -> Optional[tuple[float, float]]:
-    """(size estimate, weight) of a measured word, from its ink height and glyphs.
+def _ink_height(w: _OcrWord, skew: float = 0.0) -> float:
+    """Ink height of a measured word; ``skew`` (|slope| of the page's text lines): the
+    tilt adds width x skew to the height."""
+    assert w.ink is not None
+    h = w.ink.bottom - w.ink.top
+    return max(0.6 * h, h - (w.ink.right - w.ink.left) * skew)
 
-    ``skew``: |slope| of the page's text lines; the tilt adds width x skew to the height.
-    """
-    m = _word_metrics(w.text)
+
+def _word_size(w: _OcrWord, skew: float = 0.0, face: _Face = _Face()) -> Optional[tuple[float, float]]:
+    """(size estimate, weight) of a measured word, from its ink height and glyphs."""
+    m = _word_metrics(w.text, face)
     if w.ink is None or m is None:
         return None
-    h = w.ink.bottom - w.ink.top
-    h = max(0.6 * h, h - (w.ink.right - w.ink.left) * skew)
+    h = _ink_height(w, skew)
     if h <= 0:
         return None
     return h / m[0], m[2]
 
 
-def _word_baseline(w: _OcrWord, size: float) -> Optional[float]:
-    m = _word_metrics(w.text)
+def _calibrate_face(lines: list[list[_OcrWord]], skew: float, pool: Optional[dict] = None) -> _Face:
+    """x-height and "t" height of the page's typeface, measured against the size given by
+    capitals and ascenders on lines that have at least two such words. ``pool`` collects
+    the samples of earlier pages of the document: a page with too few samples of its own
+    uses them."""
+    xs: list[float] = []
+    ts: list[float] = []
+    for words in lines:
+        ref = []
+        for w in words:
+            m = _word_metrics(w.text)
+            if w.ink is None or m is None or m[0] - m[1] < _EM_CAP - 0.05 or m[2] < 1.0:
+                continue
+            ref.append((_ink_height(w, skew) / m[0], m[2]))
+        if len(ref) < 2:
+            continue
+        size = _weighted_median(ref)
+        for w in words:
+            if w.ink is None or not w.text.isalpha() or not w.text.isascii() or any(c in "ij" for c in w.text):
+                continue
+            ext = [_glyph_extent(c) for c in w.text]
+            if any(e is None or e[1] < 0 for e in ext):
+                continue
+            top = max(e[0] for e in ext)
+            if top == _Face.x:
+                xs.append(_ink_height(w, skew) / size)
+            elif top == _Face.t:
+                ts.append(_ink_height(w, skew) / size)
+    if pool is not None:
+        pool.setdefault("x", []).extend(xs)
+        pool.setdefault("t", []).extend(ts)
+        if len(xs) < _OCR_FACE_MIN_SAMPLES:
+            xs = pool["x"]
+        if len(ts) < _OCR_FACE_MIN_SAMPLES:
+            ts = pool["t"]
+    x = median(xs) if len(xs) >= _OCR_FACE_MIN_SAMPLES else _Face.x
+    t = median(ts) if len(ts) >= _OCR_FACE_MIN_SAMPLES else _Face.t
+    return _Face(x=min(0.58, max(0.40, x)), t=min(0.68, max(0.52, t)))
+
+
+def _word_baseline(w: _OcrWord, size: float, face: _Face = _Face()) -> Optional[float]:
+    m = _word_metrics(w.text, face)
     if w.ink is None or m is None:
         return None
     return w.ink.bottom - m[1] * size
@@ -1199,6 +1265,16 @@ def _text_band_centre(raster: _OcrRaster, words: list[_OcrWord], y0: float, y1: 
     return best
 
 
+def _is_dust(w: _OcrWord, size: float) -> bool:
+    """A "word" without letters or digits whose ink is a speck (far smaller than a bullet),
+    or that has no ink at all (Tesseract sometimes reads a dash into a blank gutter)."""
+    if any(c.isalnum() for c in w.text):
+        return False
+    if w.ink is None:
+        return True
+    return (w.ink.right - w.ink.left) < _OCR_DUST_EM * size and (w.ink.bottom - w.ink.top) < _OCR_DUST_EM * size
+
+
 def _word_box(w: _OcrWord) -> tuple[float, float]:
     return (w.ink.left, w.ink.right) if w.ink else (w.x0, w.x1)
 
@@ -1222,7 +1298,7 @@ def _dedupe_words(words: list[_OcrWord]) -> list[_OcrWord]:
     return keep
 
 
-def _refine_ocr_raw(raw: dict, raster: _OcrRaster) -> dict:
+def _refine_ocr_raw(raw: dict, raster: _OcrRaster, face_pool: Optional[dict] = None) -> dict:
     """Re-measure OCR words on the page raster (see the notes above); returns a new rawdict.
 
     Tesseract's lines are regrouped first: lines on the same row are joined (Tesseract cuts
@@ -1292,12 +1368,13 @@ def _refine_ocr_raw(raw: dict, raster: _OcrRaster) -> dict:
     skew = abs(median(slopes)) if slopes else 0.0
     if skew > 0.05:
         skew = 0.0           # not a small tilt: don't correct
+    face = _calibrate_face([ws for _, _, ws in lines], skew, face_pool)
     measured: list[tuple[float, float, list[_OcrWord], Optional[float], Optional[float], Optional[float]]] = []
     for y0, y1, words in lines:
         if len(words) == 1 and _is_ocr_bullet(words[0].text):
             est = []      # a bullet on its own says nothing about the font size: use its row's
         else:
-            est = [e for e in (_word_size(w, skew) for w in words) if e is not None]
+            est = [e for e in (_word_size(w, skew, face) for w in words) if e is not None]
         size = _weighted_median(est) if est else None
         base = thr = None
         if size is not None:
@@ -1316,6 +1393,9 @@ def _refine_ocr_raw(raw: dict, raster: _OcrRaster) -> dict:
             if not row:
                 continue    # nothing to measure it by: a speck (no letters, no text beside it)
             _, size, base = min(row, key=lambda t: t[0])
+        words = [w for w in words if not _is_dust(w, size)]
+        if not words:
+            continue
         template = {"dir": (1.0, 0.0), "wmode": 0, "bbox": (0.0, y0, 0.0, y1)}
         new_lines.append(_rebuild_line(template, words, size, base, thr))
     out_blocks = [{"type": 0, "bbox": ln["bbox"], "lines": [ln]} for ln in new_lines]
@@ -1344,12 +1424,14 @@ def _drop_overlapping(lines: list[Line]) -> list[Line]:
     return keep
 
 
-def _lines_from_ocr(page: fitz.Page, engine: _OcrEngine, dpi: int = _OCR_DEFAULT_DPI) -> list[Line]:
-    """OCR text source: same fragment/line builder as the text layer, without style hints."""
+def _lines_from_ocr(page: fitz.Page, engine: _OcrEngine, dpi: int = _OCR_DEFAULT_DPI,
+                    face_pool: Optional[dict] = None) -> list[Line]:
+    """OCR text source: same fragment/line builder as the text layer, without style hints.
+    ``face_pool``: typeface measurements shared by the pages of one document."""
     raw = _ocr_textpage_raw(page, engine, dpi)
     raster = _OcrRaster.of(page, dpi)
     if raster is not None:
-        raw = _refine_ocr_raw(raw, raster)
+        raw = _refine_ocr_raw(raw, raster, face_pool)
     frags = _frags_from_rawdict(raw)
     for f in frags:
         for r in f.runs:
@@ -1399,6 +1481,7 @@ class _OcrRun:
         self.skipped: list[int] = []
         self.unavailable: list[int] = []
         self.low_confidence: list[int] = []
+        self.face_pool: dict = {}      # typeface measurements across the document's OCR'd pages
 
     def read(self, page: fitz.Page) -> list[Line]:
         if not self._checked:
@@ -1413,7 +1496,7 @@ class _OcrRun:
         self.attempted += 1
         start = time.monotonic()
         try:
-            lines = _lines_from_ocr(page, self.engine, self.settings.dpi)
+            lines = _lines_from_ocr(page, self.engine, self.settings.dpi, self.face_pool)
         except Exception:   # Tesseract/MuPDF error on this page: keep going without it
             self.failed.append(page.number)
             return []
@@ -1683,7 +1766,9 @@ def _has_visible_content(page: fitz.Page) -> bool:
 
 # --------------------------------------------------------------------------- OCR size classes
 
-_OCR_SIZE_TOL = 0.07   # OCR line sizes within 7% of a size class belong to it
+_OCR_SIZE_TOL = 0.07          # OCR line sizes within 7% of a size class belong to it ...
+_OCR_SHORT_SIZE_TOL = 0.11    # ... 11% for a short line (at most _OCR_SHORT_LINE_CHARS letters/digits)
+_OCR_SHORT_LINE_CHARS = 15
 
 
 def _snap_ocr_sizes(pages: list[Page]) -> list[Page]:
@@ -1706,20 +1791,32 @@ def _snap_ocr_sizes(pages: list[Page]) -> list[Page]:
     if not weights:
         return pages
     remaining = dict(weights)
+    classes: list[tuple[float, float]] = []        # (anchor, class size)
     snap: dict[float, float] = {}
     while remaining:
         anchor = max(remaining.items(), key=lambda kv: (kv[1], -kv[0]))[0]
         members = [v for v in remaining if abs(v - anchor) <= _OCR_SIZE_TOL * anchor]
         size = round(_weighted_median([(v, remaining[v]) for v in members]) * 2) / 2
+        classes.append((anchor, size))
         for v in members:
             snap[v] = size
             del remaining[v]
+
+    def snapped(ln: Line) -> float:
+        # A short line is measured on few glyphs: it joins the heaviest class (the first)
+        # within the wider tolerance before it is believed to be a size of its own.
+        if sum(1 for c in ln.text if c.isalnum()) <= _OCR_SHORT_LINE_CHARS:
+            for anchor, size in classes:
+                if abs(ln.size - anchor) <= _OCR_SHORT_SIZE_TOL * anchor:
+                    return size
+        return snap.get(ln.size, ln.size)
+
     out: list[Page] = []
     for p in pages:
         if p.text_source != "ocr":
             out.append(p)
             continue
-        lines = tuple(Line(spans=tuple(Span(text=s.text, bbox=s.bbox, size=snap.get(ln.size, s.size), font=s.font,
+        lines = tuple(Line(spans=tuple(Span(text=s.text, bbox=s.bbox, size=snapped(ln), font=s.font,
                                             bold=s.bold, italic=s.italic, color=s.color) for s in ln.spans),
                            bbox=ln.bbox, page_index=ln.page_index) for ln in p.lines)
         out.append(Page(index=p.index, width=p.width, height=p.height, lines=lines, images=p.images,
