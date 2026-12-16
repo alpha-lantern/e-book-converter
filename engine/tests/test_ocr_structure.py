@@ -22,7 +22,7 @@ import pytest
 from PIL import Image, ImageFilter
 
 from codex_engine import scoring
-from codex_engine.pipeline import extract, furniture, layout, structure
+from codex_engine.pipeline import extract, layout, structure
 from codex_engine.pipeline.ir import BBox, BlockKind, Document, Line, Page, Span
 
 from .test_pipeline_ocr import _tesseract_ready, requires_tesseract
@@ -317,3 +317,298 @@ def run_scan(synth: Synth, tmp_path, name="scan.pdf"):
 def score_scan(synth: Synth, tmp_path, name="scan.pdf") -> dict:
     _, blocks = run_scan(synth, tmp_path, name)
     return scoring.score_document(synth.expected, blocks)
+
+
+def _section(blocks: list[dict], start: str, end: str) -> list[dict]:
+    """Blocks between the heading containing ``start`` and the next one containing ``end``."""
+    out, inside = [], False
+    for b in blocks:
+        text = str(b.get("content") or "")
+        if b["type"].startswith("h") and start in text:
+            inside = True
+            continue
+        if inside and b["type"].startswith("h") and end in text:
+            break
+        if inside:
+            out.append(b)
+    return out
+
+
+# --------------------------------------------------------------------------- structure stage, no Tesseract
+
+def _ocr_line(words, x, y, size=11.0, page=0, gaps=None):
+    """An OCR-like line: one span per word (its own box), single spaces between them."""
+    spans, cx = [], x
+    gaps = gaps or {}
+    for k, w in enumerate(words):
+        if k:
+            gap = gaps.get(k, 0.28 * size)
+            spans.append(Span(text=" ", bbox=BBox(cx, y, cx + gap, y + size), size=size))
+            cx += gap
+        width = 0.5 * size * len(w)
+        spans.append(Span(text=w, bbox=BBox(cx, y, cx + width, y + size), size=size))
+        cx += width
+    return Line(spans=tuple(spans), bbox=BBox(x, y, cx, y + size), page_index=page)
+
+
+def _blocks(lines, source="ocr"):
+    doc = Document(pages=(Page(index=0, width=W, height=H, lines=tuple(lines), text_source=source),))
+    return structure.build_blocks(layout.reading_order(doc), doc)
+
+
+BODY = ["The pantry shelf is easier to keep in order when every jar has a label on it and",
+        "the oldest packets sit at the front where you will see them first every morning."]
+
+
+def _list_page(markers, marker_gap=7.0):
+    lines, y = [], 100.0
+    for t in BODY:
+        lines.append(_ocr_line(t.split(), 64, y))
+        y += 15
+    y += 8
+    items = [("Rinse the lentils under cold water until it", "runs clear."),
+             ("Chop two onions and two cloves of garlic.", None),
+             ("Warm the stock in a separate pan before you", "start cooking."),
+             ("Season to taste.", None)]
+    for m, (first, wrap) in zip(markers, items):
+        lines.append(_ocr_line([m] + first.split(), 70, y, gaps={1: marker_gap}))
+        y += 15
+        if wrap:
+            lines.append(_ocr_line(wrap.split(), 70 + 5.5 + marker_gap, y))
+            y += 15
+    y += 8
+    lines.append(_ocr_line("Keep the list on the fridge door so everyone can add to it.".split(), 64, y))
+    return lines
+
+
+def test_mixed_bullet_lookalikes_form_one_ocr_list():
+    blocks = _blocks(_list_page(["e", "©", "«", "o"]))
+    items = [b for b in blocks if b.kind == BlockKind.LIST_ITEM]
+    assert len(items) == 4, [(b.kind, b.text) for b in blocks]
+    assert len({b.list_info.list_id for b in items}) == 1
+    assert items[0].text == "Rinse the lentils under cold water until it runs clear."
+    assert items[3].text == "Season to taste."
+    assert all(not b.list_info.ordered for b in items)
+
+
+def test_bullet_lookalikes_on_text_layer_pages_are_unchanged():
+    blocks = _blocks(_list_page(["e", "©", "«", "o"]), source="pdf")
+    assert not any(b.kind == BlockKind.LIST_ITEM for b in blocks)
+
+
+def test_letter_lookalike_needs_a_wide_gap():
+    # "e" / "o" followed by an ordinary word space are words (Spanish "and" / "or").
+    blocks = _blocks(_list_page(["e", "o", "e", "o"], marker_gap=0.28 * 11))
+    assert not any(b.kind == BlockKind.LIST_ITEM for b in blocks)
+    assert any(b.text.startswith("e Rinse") for b in blocks)
+
+
+def test_wrapped_step_line_with_noisy_size_is_not_a_heading():
+    lines = [_ocr_line(BODY[0].split(), 64, 100), _ocr_line(BODY[1].split(), 64, 115),
+             _ocr_line("1. Preheat the oven and grease a baking tray with".split(), 70, 138, gaps={1: 8}),
+             # wrapped line of step 1, measured too large by OCR
+             _ocr_line("a little olive oil".split(), 88, 153, size=13.5),
+             _ocr_line("2. Chop the onions finely.".split(), 70, 170, gaps={1: 8}),
+             _ocr_line("3. Roast the vegetables.".split(), 70, 185, gaps={1: 8})]
+    blocks = _blocks(lines)
+    assert not any(b.kind == BlockKind.HEADING for b in blocks), [(b.kind, b.text) for b in blocks]
+    steps = [b for b in blocks if b.kind == BlockKind.LIST_ITEM]
+    assert [b.list_info.ordered for b in steps] == [True] * 3
+    assert any(b.text.endswith("a little olive oil") for b in blocks)
+
+
+def _heading_page(sizes, source):
+    lines, y = [], 80.0
+    for k, s in enumerate(sizes):
+        lines.append(_ocr_line(["Section", f"{'ABCDEFG'[k]}"], 64, y, size=s))
+        y += s + 10
+        for t in BODY:
+            lines.append(_ocr_line(t.split(), 64, y))
+            y += 15
+        y += 12
+    return _blocks(lines, source=source)
+
+
+def test_ocr_heading_levels_tolerate_size_noise():
+    # One heading style measured at 16.0 and 17.5, another at 13.0.
+    heads = [b for b in _heading_page([16.0, 13.0, 17.5, 13.0], "ocr") if b.kind == BlockKind.HEADING]
+    assert [b.level for b in heads] == [1, 2, 1, 2]
+    # Text-layer sizes are exact: 16 and 17.5 stay distinct styles.
+    heads = [b for b in _heading_page([16.0, 13.0, 17.5, 13.0], "pdf") if b.kind == BlockKind.HEADING]
+    assert [b.level for b in heads] == [2, 3, 1, 3]
+
+
+# --------------------------------------------------------------------------- extract stage, no Tesseract
+#
+# The OCR output is faked with the rawdict of the text page that was scanned, so word
+# boxes and the raster agree as they do with real OCR.
+
+def _text_scan(lines, size=14.0, font="helv", x=40, y0=120, columns=None):
+    """(scanned image-only page, rawdict of the source text page)."""
+    src = fitz.open()
+    page = src.new_page(width=W, height=H)
+    for i, t in enumerate(lines):
+        _put(page, x, y0 + i * size * 1.8, t, font, size)
+    for cx, col, width in (columns or []):       # justified columns
+        for i, t in enumerate(col):
+            words = t.split()
+            gap = (width - _words_width(words, font, size)) / max(1, len(words) - 1)
+            _draw_words(page, cx, y0 + i * size * 1.8, words, font, size, gap)
+    raw = page.get_text("rawdict", flags=extract._TEXT_FLAGS)
+    png = page.get_pixmap(dpi=200).tobytes("png")
+    src.close()
+    doc = fitz.open()
+    doc.new_page(width=W, height=H).insert_image(fitz.Rect(0, 0, W, H), stream=png)
+    return doc, raw
+
+
+def _ocr_lines(monkeypatch, doc, raw):
+    monkeypatch.setattr(extract, "_ocr_textpage_raw", lambda page, engine, dpi: raw)
+    return extract._lines_from_ocr(doc[0], extract._OcrEngine(tessdata="/fake", language="eng"), 200)
+
+
+def _all_lines(raw):
+    return [ln for b in raw["blocks"] if b.get("type") == 0 for ln in b["lines"]]
+
+
+def test_missed_word_space_is_restored(monkeypatch):
+    doc, raw = _text_scan(["Add 250 g of flour and 2 cloves of garlic."])
+    for ln in _all_lines(raw):        # Tesseract read "250g" and "2cloves" as single words
+        for sp in ln["spans"]:
+            chars = sp["chars"]
+            text = "".join(c["c"] for c in chars)
+            for word in ("250 g", "2 cloves"):
+                k = text.find(word)
+                if k >= 0:
+                    i = k + word.index(" ")
+                    del chars[i]
+                    text = text[:i] + text[i + 1:]
+    assert "250g" in "".join(c["c"] for ln in _all_lines(raw) for sp in ln["spans"] for c in sp["chars"])
+    lines = _ocr_lines(monkeypatch, doc, raw)
+    assert [ln.text for ln in lines] == ["Add 250 g of flour and 2 cloves of garlic."]
+
+
+def test_ocr_sizes_come_from_the_ink(monkeypatch):
+    doc, raw = _text_scan(["The household ledger keeps every bill in one place.", "Water the herbs."])
+    for k, ln in enumerate(_all_lines(raw)):     # Tesseract's width-fitted sizes: noisy
+        for j, sp in enumerate(ln["spans"]):
+            sp["size"] = (9.0, 18.0)[(k + j) % 2]
+    lines = _ocr_lines(monkeypatch, doc, raw)
+    assert [ln.text for ln in lines] == ["The household ledger keeps every bill in one place.", "Water the herbs."]
+    for ln in lines:
+        assert 12.5 <= ln.size <= 15.5, (ln.text, ln.size)
+        assert len({s.size for s in ln.spans}) == 1
+
+
+def test_line_read_across_a_gutter_is_split(monkeypatch):
+    left = ["Spring came early this year and the tomatoes", "went into the ground two weeks before the",
+            "usual date, which suits them well enough."]
+    right = ["Pick beans every other day so the plants", "keep producing. Older pods turn tough and",
+             "stringy, and then the plant stops flowering."]
+    doc, raw = _text_scan([], size=11.0, columns=[(40, left, 245), (295, right, 245)])
+    # Tesseract-style: one line per row, across the 10 pt gutter (narrower than 2 em)
+    rows: dict = {}
+    for ln in _all_lines(raw):
+        rows.setdefault(round(ln["bbox"][3]), []).append(ln)
+    blocks = []
+    for _, lns in sorted(rows.items()):
+        lns.sort(key=lambda l: l["bbox"][0])
+        spans = []
+        for k, l in enumerate(lns):
+            if k:
+                c = l["spans"][0]["chars"][0]
+                space = {"c": " ", "bbox": (lns[k - 1]["bbox"][2], c["bbox"][1], c["bbox"][0], c["bbox"][3]),
+                         "origin": c["origin"]}
+                spans.append({**l["spans"][0], "chars": [space]})
+            spans.extend(l["spans"])
+        bbox = (lns[0]["bbox"][0], min(l["bbox"][1] for l in lns), lns[-1]["bbox"][2], max(l["bbox"][3] for l in lns))
+        blocks.append({"type": 0, "bbox": bbox, "lines": [{"dir": (1.0, 0.0), "wmode": 0, "bbox": bbox, "spans": spans}]})
+    raw = {**raw, "blocks": blocks}
+    assert len(_all_lines(raw)) == 3
+    lines = _ocr_lines(monkeypatch, doc, raw)
+    assert sorted(ln.text for ln in lines) == sorted(left + right)
+
+
+def test_ocr_sizes_snap_to_document_classes():
+    def line(size, text="word " * 6):
+        return Line(spans=(Span(text=text, bbox=BBox(0, 0, 10, 10), size=size),), bbox=BBox(0, 0, 10, 10),
+                    page_index=0)
+    ocr = Page(index=0, width=W, height=H, text_source="ocr",
+               lines=(line(10.5), line(11.0), line(11.0), line(11.0), line(11.5), line(16.0), line(17.0),
+                      line(9.9, "one trip.")))
+    pdf = Page(index=1, width=W, height=H, lines=(line(10.5),))
+    out = extract._snap_ocr_sizes([ocr, pdf])
+    sizes = [ln.size for ln in out[0].lines]
+    assert sizes[:5] == [11.0] * 5
+    assert sizes[5] == sizes[6] and 16.0 <= sizes[5] <= 17.0
+    assert sizes[7] == 11.0           # short line: wider tolerance
+    assert out[1] is pdf
+
+
+# --------------------------------------------------------------------------- real OCR (Tesseract)
+
+@pytest.fixture
+def real_ocr(monkeypatch):
+    monkeypatch.delenv("CODEX_OCR", raising=False)
+    assert _tesseract_ready(), "CODEX_REQUIRE_TESSERACT=1 but Tesseract language data is missing"
+
+
+@requires_tesseract
+def test_scan_mixed_bullets_form_one_list(tmp_path, real_ocr):
+    synth = build("recipe_mixed", "skewed")
+    data, blocks = run_scan(synth, tmp_path)
+    section = _section(data["blocks"], "What you need", "Method")
+    items = [b for b in section if b["type"] == "li"]
+    assert len(items) >= 4, [(b["type"], b["content"]) for b in section]
+    assert len({b["list"]["list_id"] for b in items}) == 1
+    assert not any(str(b["content"])[:2] in ("e ", "o ", "* ", "+ ", "@ ", "© ") for b in items)
+
+
+@requires_tesseract
+def test_scan_numbered_steps_and_heading_levels(tmp_path, real_ocr):
+    synth = build("recipe", "clean")
+    data, blocks = run_scan(synth, tmp_path)
+    steps = [b for b in _section(data["blocks"], "Method", "Storing") if b["type"] == "li"]
+    assert len(steps) == 4 and all(b["list"]["ordered"] for b in steps)
+    m = scoring.score_document(synth.expected, blocks)
+    assert m["headings"]["f1"] == 1.0, [b for b in blocks if b["type"].startswith("h")]
+    assert m["segmentation"]["f1"] >= 0.95
+
+
+@requires_tesseract
+def test_scan_heading_levels_on_a_skewed_noisy_scan(tmp_path, real_ocr):
+    synth = build("recipe", "skewed")
+    m = score_scan(synth, tmp_path)
+    assert m["headings"]["f1"] >= 0.85
+    assert m["lists"]["f1"] >= 0.8
+    assert m["segmentation"]["f1"] >= 0.9
+
+
+@requires_tesseract
+def test_scan_two_columns_with_a_narrow_gutter(tmp_path, real_ocr):
+    synth = build("narrow_gutter", "skewed")
+    m = score_scan(synth, tmp_path)
+    assert m["order"]["score"] >= 0.95, m["order"]
+    assert m["segmentation"]["f1"] >= 0.9
+    assert m["headings"]["f1"] == 1.0
+
+
+@requires_tesseract
+def test_scan_word_spaces(tmp_path, real_ocr):
+    synth = build("recipe", "tight", tight_space=0.8)
+    _, blocks = run_scan(synth, tmp_path)
+    text = " ".join(b["text"] for b in blocks)
+    for phrase in ("250 g of dried lentils", "2 cloves of garlic", "a large pot"):
+        assert phrase in text, text
+    assert scoring.score_document(synth.expected, blocks)["text"]["f1"] >= 0.98
+
+
+@requires_tesseract
+def test_scan_spanish_e_and_o_stay_words(tmp_path, real_ocr):
+    synth = build("spanish", "clean")
+    data, blocks = run_scan(synth, tmp_path)
+    paras = [b["text"] for b in blocks if b["type"] == "p"]
+    assert any(p.startswith("o bien reparte") for p in paras), paras
+    assert any(p.startswith("e Isabel se encarga") for p in paras), paras
+    items = [b for b in blocks if b["type"] == "li"]
+    assert len(items) == 3

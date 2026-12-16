@@ -70,6 +70,15 @@ def tokens(text: str) -> list[str]:
     return t.split(" ") if t else []
 
 
+def _manifest_warnings(manifest: Any) -> list[str]:
+    """The manifest's ``meta.warnings`` (model or dumped dict); [] when absent."""
+    meta = manifest.get("meta") if isinstance(manifest, dict) else getattr(manifest, "meta", None)
+    if meta is None:
+        return []
+    warnings = meta.get("warnings") if isinstance(meta, dict) else getattr(meta, "warnings", None)
+    return [str(w) for w in (warnings or [])]
+
+
 def blocks_from_manifest(manifest: Any) -> list[dict[str, str]]:
     """Convert a CodexManifest (model or dumped dict) into scorer blocks."""
     raw = manifest.get("blocks", []) if isinstance(manifest, dict) else manifest.blocks
@@ -278,8 +287,13 @@ def score_document(expected: list[dict], output: list[dict]) -> dict:
     }
 
 
-def sanity(output: list[dict], raw_text: Optional[str] = None) -> dict:
-    """Label-free checks usable on any document (including unlabelled ones)."""
+def sanity(output: list[dict], raw_text: Optional[str] = None,
+           warnings: Optional[Iterable[str]] = None) -> dict:
+    """Label-free checks usable on any document (including unlabelled ones).
+
+    ``warnings``: the manifest's warnings. When they say OCR was used (``ocr_used``), an
+    empty text layer is expected and not flagged.
+    """
     counts = Counter(b.get("type") for b in output)
     p_words = [len(tokens(b.get("text", ""))) for b in output if b.get("type") == "p"]
     n = len(output)
@@ -299,8 +313,10 @@ def sanity(output: list[dict], raw_text: Optional[str] = None) -> dict:
         flags.append("short_paragraphs(line-per-block?)")
     if n and res["heading_share"] > 0.3:
         flags.append("heading_share>30%")
+    ocr_used = any(str(w).startswith("ocr_used") for w in (warnings or ()))
     if raw_text is not None and not tokens(raw_text):
-        flags.append("no_text_layer(needs OCR?)")
+        if not ocr_used:
+            flags.append("no_text_layer(needs OCR?)")
     elif raw_text is not None:
         # One pseudo-block per raw line so leading list markers are stripped on both sides.
         raw_blocks = [{"type": "p", "text": line} for line in raw_text.splitlines()]
@@ -371,13 +387,14 @@ def run_document(entry: dict, gold_dir: Path = GOLD_DIR, converter=None) -> dict
     if converter is None:
         from .main import convert as converter
     try:
-        output = blocks_from_manifest(converter(pdf))
+        manifest = converter(pdf)
+        output = blocks_from_manifest(manifest)
     except Exception as exc:  # report, don't gate
         result["outcome"] = "crash"
         result["error"] = f"{type(exc).__name__}: {exc}"
         return result
     result["outcome"] = "converted"
-    result["sanity"] = sanity(output, _raw_text(pdf))
+    result["sanity"] = sanity(output, _raw_text(pdf), _manifest_warnings(manifest))
     if entry.get("expected"):
         exp_doc = json.loads((gold_dir / entry["expected"]).read_text(encoding="utf-8"))
         expected = exp_doc["blocks"]

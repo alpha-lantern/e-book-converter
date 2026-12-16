@@ -55,6 +55,11 @@ mostly-numeric line right below); caps-only runs also need a gap before or
 after them and <= 10 words.
 Levels: heading styles (size cluster, bold, caps) are ranked larger first, then
 bold before regular, then caps before mixed case, and mapped densely to 1..6.
+OCR pages (``Page.text_source == "ocr"``; sizes are measured from the scan): a large-type
+run must not start lowercase, and when it follows a line of the same flow tightly, that
+line must end a sentence and must not be a list item the run would continue at its text
+position (a wrapped step is not a heading). OCR heading sizes cluster with a relative
+tolerance (10%) instead of 0.75 pt.
 
 Hyphenation (line-final hyphen joined with the next line)
 ---------------------------------------------------------
@@ -81,6 +86,13 @@ indentation (0.5*body .. 30% of column width). "2024 was" never matches (needs
 when they start at the item's text position (or further right), or at the
 marker position when the previous line does not end a sentence. Depth: marker
 x clusters within the list (tolerance max(3pt, 0.5*body)).
+OCR pages: a printed bullet often comes back as another glyph ("*", "«", "+", "©", "·")
+or a letter ("e", "o"), and differently on each line of one list. Any bullet glyph or
+look-alike (optionally followed by a stray second glyph, "- —") is a candidate of one
+shared family, so mixed misreads confirm each other through the usual sibling/indent
+rules. Symbol look-alikes need at least 0.3 em of white space before the text, letters
+0.6 em (wider than a word space: "e" and "o" are Spanish words). The marker is dropped
+from the text. Text-layer pages are unaffected.
 
 Captions
 --------

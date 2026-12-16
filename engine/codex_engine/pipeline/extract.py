@@ -595,9 +595,10 @@ def _text_source_for_page(page: fitz.Page, ocr: "Optional[_OcrRun]" = None) -> t
 #   TESSDATA_PREFIX        where Tesseract's language data lives (PyMuPDF convention).
 #
 # What OCR'd text looks like: font "", bold/italic False, color None (OCR can't know
-# them); sizes come from Tesseract's word boxes, sanity-checked against the line height
-# and rounded to 0.5 pt so jitter does not create fake size classes. Lines without a
-# single letter or digit (speckles, rules read as "|" or "~") are dropped.
+# them); sizes and boxes are re-measured on the page raster (see "OCR geometry" below),
+# sanity-checked against the line height and rounded to 0.5 pt; near-equal sizes are
+# merged into document-wide size classes. Lines without a single letter or digit
+# (speckles, rules read as "|" or "~") are dropped.
 #
 # Scan images: once OCR has produced text for a page, the scan itself must not also be
 # shown. On an OCR'd page an image is dropped when it covers >= _BACKGROUND_AREA_SHARE
@@ -709,37 +710,48 @@ def _plain_span(s: Span) -> Span:
 # --------------------------------------------------------------------------- OCR geometry
 #
 # What Tesseract (through MuPDF) reports is good text but rough geometry: every word box
-# is as tall as its whole text line (tilted lines of a skewed scan get tall boxes), the
-# font size of a word is fitted to its width (a short word like "it" or "A" can be off by
-# 30%), and characters are spread evenly over the word box. Tesseract also sometimes
-# reads two words as one ("250g" for "250 g") when the printed space is narrow.
+# is as tall as its whole text line (tilted lines of a skewed scan get tall boxes; a box
+# sometimes spans two lines), the font size of a word is fitted to its width (a short word
+# like "it" or "A" can be off by 30%), and characters are spread evenly over the word box.
+# Tesseract also reads two words as one ("250g" for "250 g") when the printed space is
+# narrow, cuts a justified line into pieces at its widest spaces, reads across a narrow
+# column gutter as if it were a word space, and reads dust as "o", "e" or a dash.
 #
-# ``_refine_ocr_raw`` therefore re-measures every word on a grey render of the page
+# ``_refine_ocr_raw`` therefore re-measures every word on a binary render of the page
 # (same DPI as the OCR) before the line builder runs:
 #
-# * Ink extent: the word's rows and columns with ink. Rows: the longest run of inked rows
-#   inside the word box, so a neighbouring line's descenders or ascenders reaching into a
-#   tall box are ignored.
-# * Font size from ink height, by the glyphs the word contains: ascender/capital/digit +
-#   descender ~ 0.92 em, only one of the two ~ 0.70 em, x-height letters only ~ 0.49 em
-#   (typical of book faces). A line's size is the weighted median over its words
-#   (weights favour the more reliable classes), and every word of the line gets it:
-#   OCR can't tell sizes apart within a line.
+# * Ink extent: the word's inked rows and columns. Rows: the run of inked rows that holds
+#   the line's text band (``_text_band_centre``: the height where most of the line's words
+#   have ink), so another line's ascenders/descenders in a tall box are ignored. Dust
+#   specks at the word's edges and inside it are ignored.
+# * Rows and gutters: Tesseract lines on the same baseline are joined (pieces of different
+#   Tesseract lines get a space only when they are a word space apart), then split at
+#   column gutters: a gap wider than ``_OCR_LINE_SPLIT_EM``, or one of at least
+#   ``_OCR_GUTTER_MIN_EM`` with a blank page strip above and below it.
+# * Font size from ink height, by the glyphs the word contains (capitals/digits ~0.69 em,
+#   ascenders ~0.71 em, descenders 0.21 em below the baseline; x-height and the height of
+#   "t" are calibrated on the document itself, ``_calibrate_face``), corrected for the
+#   page's skew. A line's size is the weighted median over its words (reliable glyph
+#   classes weigh more), and every word of the line gets it: OCR can't tell sizes apart
+#   within a line.
 # * Baseline per word (bottom of the ink, raised by the descender depth when the word has
 #   descenders) and a uniform box: baseline - 0.80 em .. baseline + 0.22 em, so that
 #   vertical white space between lines means the same on every OCR'd page.
 # * Missing word spaces: a blank column run inside a word at least
 #   max(0.12 em, 0.6 x the line's median word gap, 1.6 x the line's 75th-percentile
 #   letter gap) wide is a word space Tesseract missed (0.3 em between two digits). The
-#   space goes between the characters nearest to the gap (Helvetica widths as a proxy
-#   for the glyph widths, a digit/letter boundary next to it preferred), never before
-#   closing punctuation or after an opening bracket.
+#   space goes after the glyph left of the gap (when the word's ink falls into one piece
+#   per character; otherwise the gap position is mapped through Helvetica widths, a
+#   digit/letter boundary next to it preferred), never next to punctuation that doesn't
+#   take a space there.
 # * A line without letters or digits (typically a bullet that Tesseract put in a line
-#   of its own) takes the size and baseline of the text line on the same row.
+#   of its own) takes the size and baseline of the text line on the same row. A
+#   non-alphanumeric "word" without ink, or with only a speck of it, is dust.
 #
 # Anything that can't be measured (render failure, rotated page, no ink in the box)
-# keeps Tesseract's geometry. ``_snap_ocr_sizes`` then merges near-equal OCR line sizes
-# across the document (see there).
+# keeps Tesseract's geometry. After the line builder, lines that are mostly inside a
+# longer line (double readings) and tiny 1-3 character lines (dust) are dropped, and
+# ``_snap_ocr_sizes`` merges near-equal OCR line sizes across the document.
 
 _INK_LEVEL = 150                # grey level below which a pixel counts as ink
 _NONZERO_LUT = [0] + [255] * 255
