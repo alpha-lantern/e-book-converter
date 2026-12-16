@@ -1,0 +1,13 @@
+@import "tailwindcss";
+@import "@codex/ui/theme.css";
+@source "../../packages/codex-ui/src";
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+  :focus-visible {
+    outline: 3px solid var(--color-indigo-600);
+    outline-offset: 2px;
+  }
+}

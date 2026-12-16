@@ -1,0 +1,601 @@
+/**
+ * In-memory CodexBackend for component tests, canvas work and `?mock=1` demo
+ * mode. Mirrors the server rules in docs/phase-2/CONTRACTS.md: owner checks,
+ * revision-based conflicts, save coalescing and pruning, manifest validation,
+ * upload limits and the parse cooldown. Nothing leaves the browser.
+ */
+import type { CodexManifest } from '@codex/ui/types';
+import {
+  BackendError,
+  type AuthApi,
+  type BookDetails,
+  type BookStatus,
+  type BookSummary,
+  type CodexBackend,
+  type EditableBookFields,
+  type LoadedManifest,
+  type SaveResult,
+  type Session,
+  type UploadProgress,
+  type VersionInfo,
+  type VersionSource,
+} from './backend';
+import { ASSET_PREFIX_RE, findManifestProblem, IMAGE_SRC_RE } from './manifestRules';
+import { breadNotes, convertedManifest, gardenGuide } from './sampleBooks';
+import { fileProblemMessage, findFileProblem, sanitizeName, titleFromFileName } from './uploadRules';
+
+import { MOCK_DEMO_USER } from './mockUser';
+
+export { MOCK_DEMO_USER };
+
+export interface MockOptions {
+  /** Seed the demo user's sample books (default true). */
+  seed?: boolean;
+  /** Start signed in as the demo user (default false). */
+  signedIn?: boolean;
+  /** Delay between simulated parser progress steps (default 1200 ms). */
+  parseStepMs?: number;
+  /** Delay between simulated upload progress events (default 120 ms). */
+  uploadStepMs?: number;
+  /** Simulated network latency for every call (default 0). */
+  latencyMs?: number;
+  /** Per-book re-parse cooldown (default 2 min, as request_parse()). */
+  parseCooldownMs?: number;
+  /** Save coalescing window (default 15 min, as save_manifest). */
+  coalesceMs?: number;
+  /** Start the seeded "processing" book's simulated parse (default true). */
+  autoProcessSeed?: boolean;
+  /** New accounts must confirm their email before signing in (default true). */
+  requireEmailConfirmation?: boolean;
+  now?: () => number;
+}
+
+interface UserRec {
+  id: string;
+  email: string;
+  password: string | null;
+  confirmed: boolean;
+}
+
+interface BookRec {
+  id: string;
+  ownerId: string;
+  title: string;
+  slug: string;
+  status: BookStatus;
+  statusDetail: string | null;
+  errorLog: string | null;
+  isPublished: boolean;
+  description: string | null;
+  author: string | null;
+  seoTitle: string | null;
+  seoDescription: string | null;
+  seoTags: string[];
+  enhancerConsent: boolean;
+  currentVersion: number | null;
+  createdAt: number;
+  updatedAt: number;
+  /** Simulated parser outcome for this book's next parse. */
+  parseOutcome: 'ok' | 'scanned';
+}
+
+interface VersionRec {
+  version: number;
+  source: VersionSource;
+  baseVersion: number | null;
+  assetPrefix: string;
+  manifest: CodexManifest;
+  revision: number;
+  createdBy: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface MockBackend extends CodexBackend {
+  /** Test and demo helpers; not part of CodexBackend. */
+  debug: {
+    /** Simulates a save from another tab: bumps the current revision. */
+    touchRevision(bookId: string): void;
+    /** Simulates opening the confirmation link a sign-up email contains. */
+    confirmEmail(email: string): void;
+    /** Simulates landing from a password-reset link: signed in, about to set a password. */
+    openResetLink(email: string): void;
+    /** Makes the next backend call fail with this code. */
+    failNext(code: BackendError['code']): void;
+    /** Ids of the demo user's seeded books. */
+    seedIds: { garden: string; bread: string; scanned: string; processing: string };
+    /** Stops all timers. */
+    dispose(): void;
+  };
+}
+
+const PARSE_STEPS = ['Queued', 'Downloading the PDF', 'Reading pages', 'Running OCR', 'Building the book layout', 'Saving'];
+const DAILY_PARSE_CAP = 20;
+const KEEP_EDIT_VERSIONS = 20;
+
+const clone = <T,>(v: T): T => structuredClone(v);
+
+export function createMockBackend(options: MockOptions = {}): MockBackend {
+  const opts = {
+    seed: true,
+    signedIn: false,
+    parseStepMs: 1200,
+    uploadStepMs: 120,
+    latencyMs: 0,
+    parseCooldownMs: 120_000,
+    coalesceMs: 15 * 60_000,
+    autoProcessSeed: true,
+    requireEmailConfirmation: true,
+    now: () => Date.now(),
+    ...options,
+  };
+  const now = opts.now;
+  const iso = (t: number) => new Date(t).toISOString();
+
+  const users = new Map<string, UserRec>();
+  const books = new Map<string, BookRec>();
+  const versions = new Map<string, VersionRec[]>();
+  const parseLog: { userId: string; bookId: string; at: number }[] = [];
+  const timers = new Set<ReturnType<typeof setTimeout>>();
+  const bookListeners = new Set<(b: BookSummary) => void>();
+  const sessionListeners = new Set<(s: Session | null) => void>();
+  let session: Session | null = null;
+  let revisionSeq = 1000;
+  let pendingFailure: BackendError['code'] | null = null;
+
+  const later = (ms: number, fn: () => void) => {
+    const t = setTimeout(() => {
+      timers.delete(t);
+      fn();
+    }, ms);
+    timers.add(t);
+  };
+
+  async function enter(): Promise<void> {
+    if (opts.latencyMs > 0) await new Promise((r) => later(opts.latencyMs, () => r(undefined)));
+    else await Promise.resolve();
+    if (pendingFailure) {
+      const code = pendingFailure;
+      pendingFailure = null;
+      throw new BackendError(code, `Simulated ${code}`);
+    }
+  }
+
+  function requireUser(): Session {
+    if (!session) throw new BackendError('not_authenticated', 'Sign in to continue.');
+    return session;
+  }
+
+  function ownBook(bookId: string): BookRec {
+    const user = requireUser();
+    const book = books.get(bookId);
+    if (!book || book.ownerId !== user.userId) throw new BackendError('not_found', 'Book not found.');
+    return book;
+  }
+
+  function summary(b: BookRec): BookSummary {
+    return {
+      id: b.id,
+      title: b.title,
+      slug: b.slug,
+      status: b.status,
+      statusDetail: b.statusDetail,
+      errorMessage: b.status === 'failed' ? b.errorLog : null,
+      isPublished: b.isPublished,
+      currentVersion: b.currentVersion,
+      updatedAt: iso(b.updatedAt),
+    };
+  }
+
+  function details(b: BookRec): BookDetails {
+    return {
+      ...summary(b),
+      description: b.description,
+      author: b.author,
+      seoTitle: b.seoTitle,
+      seoDescription: b.seoDescription,
+      seoTags: [...b.seoTags],
+      enhancerConsent: b.enhancerConsent,
+    };
+  }
+
+  function emit(b: BookRec) {
+    if (!session || session.userId !== b.ownerId) return;
+    const s = summary(b);
+    for (const cb of bookListeners) cb(s);
+  }
+
+  function setSession(next: Session | null) {
+    session = next;
+    for (const cb of sessionListeners) cb(next);
+  }
+
+  function currentOf(b: BookRec): VersionRec {
+    const v = (versions.get(b.id) ?? []).find((x) => x.version === b.currentVersion);
+    if (!v) throw new BackendError('not_found', 'This book has no converted version yet.');
+    return v;
+  }
+
+  function addVersion(b: BookRec, rec: Omit<VersionRec, 'version' | 'revision' | 'createdAt' | 'updatedAt'>): VersionRec {
+    const list = versions.get(b.id) ?? [];
+    const version = list.reduce((m, v) => Math.max(m, v.version), 0) + 1;
+    const t = now();
+    const full: VersionRec = { ...rec, version, revision: ++revisionSeq, createdAt: t, updatedAt: t };
+    list.push(full);
+    versions.set(b.id, list);
+    b.currentVersion = version;
+    b.updatedAt = t;
+    return full;
+  }
+
+  function prune(bookId: string) {
+    const list = versions.get(bookId) ?? [];
+    const edits = list.filter((v) => v.source !== 'parse').sort((a, b) => b.version - a.version);
+    const drop = new Set(edits.slice(KEEP_EDIT_VERSIONS).map((v) => v.version));
+    if (drop.size) versions.set(bookId, list.filter((v) => !drop.has(v.version)));
+  }
+
+  function createBook(ownerId: string, init: Partial<BookRec> & { title: string }): BookRec {
+    const t = now();
+    const rec: BookRec = {
+      id: crypto.randomUUID(),
+      ownerId,
+      slug: `${sanitizeName(init.title)}-${t}`,
+      status: 'processing',
+      statusDetail: null,
+      errorLog: null,
+      isPublished: false,
+      description: null,
+      author: null,
+      seoTitle: null,
+      seoDescription: null,
+      seoTags: [],
+      enhancerConsent: false,
+      currentVersion: null,
+      createdAt: t,
+      updatedAt: t,
+      parseOutcome: 'ok',
+      ...init,
+    };
+    books.set(rec.id, rec);
+    return rec;
+  }
+
+  function runParse(b: BookRec) {
+    b.status = 'processing';
+    b.errorLog = null;
+    let step = 0;
+    const next = () => {
+      if (!books.has(b.id)) return; // deleted meanwhile
+      if (step < PARSE_STEPS.length) {
+        b.statusDetail = PARSE_STEPS[step++];
+        b.updatedAt = now();
+        emit(b);
+        later(opts.parseStepMs, next);
+        return;
+      }
+      b.statusDetail = null;
+      if (b.parseOutcome === 'scanned') {
+        b.status = 'failed';
+        b.errorLog = 'ocr_no_text: OCR found no text on pages 1-4';
+      } else {
+        const list = versions.get(b.id) ?? [];
+        const n = list.reduce((m, v) => Math.max(m, v.version), 0) + 1;
+        addVersion(b, {
+          source: 'parse',
+          baseVersion: null,
+          assetPrefix: `p${n}`,
+          manifest: convertedManifest(b.title),
+          createdBy: null,
+        });
+        b.status = 'completed';
+      }
+      b.updatedAt = now();
+      emit(b);
+    };
+    next();
+  }
+
+  // ---- seed ---------------------------------------------------------------
+  const demo: UserRec = { id: '00000000-0000-4000-8000-00000000d3a0', email: MOCK_DEMO_USER.email, password: MOCK_DEMO_USER.password, confirmed: true };
+  users.set(demo.email, demo);
+  const seedIds = { garden: '', bread: '', scanned: '', processing: '' };
+  if (opts.seed) {
+    const day = 86_400_000;
+    const garden = createBook(demo.id, {
+      title: 'A Field Guide to Quiet Gardens',
+      status: 'completed',
+      author: 'Mara Ellison',
+      description: 'Small, low-effort gardens for balconies, yards and shared courtyards.',
+      seoTags: ['gardening', 'balcony'],
+      createdAt: now() - 3 * day,
+    });
+    addVersion(garden, { source: 'parse', baseVersion: null, assetPrefix: 'p1', manifest: gardenGuide(), createdBy: null });
+    const firstEdit = gardenGuide();
+    firstEdit.blocks![1] = { ...firstEdit.blocks![1], content: 'A quiet garden asks for **very little** and gives back a place to *slow down*.' };
+    const v2 = addVersion(garden, { source: 'edit', baseVersion: 1, assetPrefix: 'p1', manifest: firstEdit, createdBy: demo.id });
+    v2.createdAt = v2.updatedAt = now() - 2 * day;
+    garden.updatedAt = now() - 2 * day;
+
+    const bread = createBook(demo.id, { title: 'Weeknight Bread Notes', status: 'completed', author: 'Tomas Reyes' });
+    addVersion(bread, { source: 'parse', baseVersion: null, assetPrefix: 'p1', manifest: breadNotes(), createdBy: null });
+    bread.updatedAt = now() - day;
+
+    const scanned = createBook(demo.id, {
+      title: 'Scanned Parish Newsletter',
+      status: 'failed',
+      errorLog: 'ocr_no_text: OCR found no text on pages 1-4',
+      parseOutcome: 'scanned',
+    });
+    const processing = createBook(demo.id, { title: 'Harbour Lights (draft)', status: 'processing', statusDetail: 'Queued' });
+    Object.assign(seedIds, { garden: garden.id, bread: bread.id, scanned: scanned.id, processing: processing.id });
+    if (opts.autoProcessSeed) later(opts.parseStepMs, () => runParse(processing));
+  }
+  if (opts.signedIn) session = { userId: demo.id, email: demo.email };
+
+  // ---- auth ---------------------------------------------------------------
+  const auth: AuthApi = {
+    async getSession() {
+      await enter();
+      return session ? { ...session } : null;
+    },
+    onSessionChange(cb) {
+      sessionListeners.add(cb);
+      return () => sessionListeners.delete(cb);
+    },
+    async signIn(email, password) {
+      await enter();
+      const u = users.get(email.trim().toLowerCase());
+      if (!u || u.password === null || u.password !== password) {
+        throw new BackendError('not_authenticated', 'Invalid email or password.');
+      }
+      if (!u.confirmed) {
+        throw new BackendError('not_authenticated', 'Email not confirmed.', 'Confirm your email address first: open the link we sent you.');
+      }
+      const s = { userId: u.id, email: u.email };
+      setSession(s);
+      return { ...s };
+    },
+    async signUp(email, password) {
+      await enter();
+      const key = email.trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(key)) {
+        throw new BackendError('unknown', 'Invalid email', 'Enter a valid email address.');
+      }
+      if (password.length < 10) throw new BackendError('unknown', 'Weak password', 'Use at least 10 characters.');
+      // An existing address gets the same answer as a new one (no account probing).
+      if (users.has(key)) return 'confirm_email';
+      const u: UserRec = { id: crypto.randomUUID(), email: key, password, confirmed: !opts.requireEmailConfirmation };
+      users.set(key, u);
+      if (!u.confirmed) return 'confirm_email';
+      const s = { userId: u.id, email: u.email };
+      setSession(s);
+      return { ...s };
+    },
+    async signOut() {
+      await enter();
+      setSession(null);
+    },
+    async sendPasswordReset() {
+      // Same answer whether or not the address exists (no account probing).
+      await enter();
+    },
+    async setPassword(newPassword) {
+      await enter();
+      const s = requireUser();
+      if (newPassword.length < 10) throw new BackendError('unknown', 'Password too short', 'Use at least 10 characters.');
+      const u = [...users.values()].find((x) => x.id === s.userId);
+      if (u) u.password = newPassword;
+    },
+  };
+
+  // ---- backend --------------------------------------------------------------
+  const backend: MockBackend = {
+    auth,
+
+    async listBooks() {
+      await enter();
+      const user = requireUser();
+      return [...books.values()]
+        .filter((b) => b.ownerId === user.userId)
+        .sort((a, b) => b.createdAt - a.createdAt)
+        .map(summary);
+    },
+
+    subscribeBooks(cb) {
+      bookListeners.add(cb);
+      return () => {
+        bookListeners.delete(cb);
+      };
+    },
+
+    async getBook(bookId) {
+      await enter();
+      return details(ownBook(bookId));
+    },
+
+    async updateBook(bookId, fields: EditableBookFields) {
+      await enter();
+      const b = ownBook(bookId);
+      if (fields.title !== undefined) b.title = fields.title;
+      if (fields.description !== undefined) b.description = fields.description;
+      if (fields.author !== undefined) b.author = fields.author;
+      if (fields.seoTitle !== undefined) b.seoTitle = fields.seoTitle;
+      if (fields.seoDescription !== undefined) b.seoDescription = fields.seoDescription;
+      if (fields.seoTags !== undefined) b.seoTags = [...fields.seoTags];
+      if (fields.enhancerConsent !== undefined) b.enhancerConsent = fields.enhancerConsent;
+      b.updatedAt = now();
+      emit(b);
+      return details(b);
+    },
+
+    async deleteBook(bookId) {
+      await enter();
+      ownBook(bookId);
+      books.delete(bookId);
+      versions.delete(bookId);
+    },
+
+    async uploadPdf(file: File, onProgress?: (p: UploadProgress) => void) {
+      await enter();
+      const user = requireUser();
+      const problem = await findFileProblem(file);
+      if (problem) throw new BackendError('invalid_file', problem, fileProblemMessage(problem));
+      const total = file.size;
+      for (let i = 1; i <= 5; i++) {
+        await new Promise((r) => later(opts.uploadStepMs, () => r(undefined)));
+        onProgress?.({ loaded: Math.round((total * i) / 5), total });
+      }
+      const b = createBook(user.userId, {
+        title: titleFromFileName(file.name),
+        statusDetail: 'Queued',
+        parseOutcome: /scan/i.test(file.name) ? 'scanned' : 'ok',
+      });
+      parseLog.push({ userId: user.userId, bookId: b.id, at: now() });
+      emit(b);
+      later(opts.parseStepMs, () => runParse(b));
+      return summary(b);
+    },
+
+    async requestParse(bookId) {
+      await enter();
+      const user = requireUser();
+      const b = ownBook(bookId);
+      const t = now();
+      const lastForBook = parseLog.filter((p) => p.bookId === bookId).reduce((m, p) => Math.max(m, p.at), -Infinity);
+      const today = parseLog.filter((p) => p.userId === user.userId && p.at > t - 86_400_000).length;
+      if (t - lastForBook < opts.parseCooldownMs || today >= DAILY_PARSE_CAP) {
+        throw new BackendError('rate_limited', 'Too many requests, try again later.');
+      }
+      parseLog.push({ userId: user.userId, bookId, at: t });
+      b.status = 'processing';
+      b.errorLog = null;
+      b.statusDetail = 'Queued';
+      b.updatedAt = t;
+      emit(b);
+      later(opts.parseStepMs, () => runParse(b));
+    },
+
+    async listVersions(bookId): Promise<VersionInfo[]> {
+      await enter();
+      const b = ownBook(bookId);
+      return (versions.get(bookId) ?? [])
+        .slice()
+        .sort((a, c) => c.version - a.version)
+        .map((v) => ({
+          version: v.version,
+          source: v.source,
+          baseVersion: v.baseVersion,
+          createdAt: iso(v.createdAt),
+          updatedAt: iso(v.updatedAt),
+          isCurrent: v.version === b.currentVersion,
+        }));
+    },
+
+    async getManifest(bookId, version): Promise<LoadedManifest> {
+      await enter();
+      const b = ownBook(bookId);
+      const v =
+        version === undefined ? currentOf(b) : (versions.get(bookId) ?? []).find((x) => x.version === version);
+      if (!v) throw new BackendError('not_found', 'Version not found.');
+      return { version: v.version, revision: v.revision, assetPrefix: v.assetPrefix, manifest: clone(v.manifest) };
+    },
+
+    async saveManifest(bookId, baseRevision, manifest): Promise<SaveResult> {
+      await enter();
+      const user = requireUser();
+      const b = ownBook(bookId);
+      const cur = currentOf(b);
+      if (cur.revision !== baseRevision) {
+        throw new BackendError('version_conflict', 'This book was changed somewhere else.');
+      }
+      const problem = findManifestProblem(manifest);
+      if (problem) throw new BackendError('invalid_manifest', 'The book could not be saved.', problem);
+      const t = now();
+      if (cur.source === 'edit' && cur.createdBy === user.userId && t - cur.updatedAt < opts.coalesceMs) {
+        cur.manifest = clone(manifest);
+        cur.revision = ++revisionSeq;
+        cur.updatedAt = t;
+        b.updatedAt = t;
+        return { version: cur.version, revision: cur.revision };
+      }
+      const v = addVersion(b, {
+        source: 'edit',
+        baseVersion: cur.version,
+        assetPrefix: cur.assetPrefix,
+        manifest: clone(manifest),
+        createdBy: user.userId,
+      });
+      prune(bookId);
+      return { version: v.version, revision: v.revision };
+    },
+
+    async restoreVersion(bookId, version, baseRevision): Promise<SaveResult> {
+      await enter();
+      const user = requireUser();
+      const b = ownBook(bookId);
+      const cur = currentOf(b);
+      const target = (versions.get(bookId) ?? []).find((x) => x.version === version);
+      if (!target) throw new BackendError('not_found', 'Version not found.');
+      if (cur.revision !== baseRevision) {
+        throw new BackendError('version_conflict', 'This book was changed somewhere else.');
+      }
+      const v = addVersion(b, {
+        source: 'revert',
+        baseVersion: cur.version,
+        assetPrefix: target.assetPrefix,
+        manifest: clone(target.manifest),
+        createdBy: user.userId,
+      });
+      prune(bookId);
+      return { version: v.version, revision: v.revision };
+    },
+
+    async resolveImageUrls(bookId, assetPrefix, srcs) {
+      await enter();
+      ownBook(bookId);
+      if (!ASSET_PREFIX_RE.test(assetPrefix)) return {};
+      const out: Record<string, string> = {};
+      for (const src of srcs) {
+        const m = IMAGE_SRC_RE.exec(src);
+        if (m) out[src] = placeholderImage(m[1]);
+      }
+      return out;
+    },
+
+    debug: {
+      touchRevision(bookId) {
+        const b = books.get(bookId);
+        if (b) currentOf(b).revision = ++revisionSeq;
+      },
+      confirmEmail(email) {
+        const u = users.get(email.trim().toLowerCase());
+        if (u) u.confirmed = true;
+      },
+      openResetLink(email) {
+        const u = users.get(email.trim().toLowerCase());
+        if (u) setSession({ userId: u.id, email: u.email });
+      },
+      failNext(code) {
+        pendingFailure = code;
+      },
+      seedIds,
+      dispose() {
+        for (const t of timers) clearTimeout(t);
+        timers.clear();
+        bookListeners.clear();
+        sessionListeners.clear();
+      },
+    },
+  };
+  return backend;
+}
+
+function placeholderImage(label: string): string {
+  const safe = label.replace(/[^A-Za-z0-9_-]/g, '');
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400" viewBox="0 0 600 400">` +
+    `<rect width="600" height="400" fill="#e2e8f0"/>` +
+    `<text x="300" y="210" font-family="sans-serif" font-size="28" text-anchor="middle" fill="#334155">${safe}</text></svg>`;
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
