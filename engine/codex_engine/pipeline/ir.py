@@ -12,8 +12,9 @@ Conventions
 -----------
 * Coordinates are PDF points in PyMuPDF's page space: origin top-left, y grows
   downward. Page indexes are 0-based; the manifest converts to 1-based pages.
-* Text may come from the PDF's text layer or, in the future, from OCR
-  (``Page.text_source``). OCR text has no reliable font name, bold or italic
+* Text may come from the PDF's text layer or from OCR (``Page.text_source``;
+  see the OCR section of extract.py). OCR font sizes are estimated from glyph
+  boxes and rounded to 0.5 pt. OCR text has no reliable font name, bold or italic
   information: stages must treat ``Span.bold`` / ``Span.italic`` / ``Span.font``
   as hints, never as required signals, and must cope with ``color=None``.
 * The extract stage is responsible for word spacing: when the spans of a line
@@ -142,8 +143,9 @@ class Page:
     height: float
     lines: tuple[Line, ...] = ()
     images: tuple[ImageRef, ...] = ()
-    # Where the text came from. "none" = the page has no extractable text
-    # (scanned image) and no OCR was run.
+    # Where the text came from: "pdf" = the text layer, "ocr" = recognised by OCR,
+    # "none" = no text from any source (no text layer, and OCR was off, unavailable,
+    # skipped, failed or found nothing).
     text_source: Literal["pdf", "ocr", "none"] = "pdf"
 
 
