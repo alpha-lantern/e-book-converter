@@ -30,10 +30,15 @@ export interface BookDetails extends BookSummary {
   seoTitle: string | null;
   seoDescription: string | null;
   seoTags: string[];
+  /** Per-book AI enhancer consent; off by default (CONTRACTS section 3). */
+  enhancerConsent: boolean;
 }
 
 export type EditableBookFields = Partial<
-  Pick<BookDetails, 'title' | 'description' | 'author' | 'seoTitle' | 'seoDescription' | 'seoTags'>
+  Pick<
+    BookDetails,
+    'title' | 'description' | 'author' | 'seoTitle' | 'seoDescription' | 'seoTags' | 'enhancerConsent'
+  >
 >;
 
 export type VersionSource = 'parse' | 'edit' | 'revert';
@@ -93,9 +98,14 @@ export interface AuthApi {
   getSession(): Promise<Session | null>;
   onSessionChange(cb: (session: Session | null) => void): () => void;
   signIn(email: string, password: string): Promise<Session>;
+  /**
+   * Open sign-up (CONTRACTS section 6). Resolves with 'confirm_email' when
+   * Supabase requires email confirmation before the first sign-in.
+   */
+  signUp(email: string, password: string): Promise<'confirm_email' | Session>;
   signOut(): Promise<void>;
   sendPasswordReset(email: string): Promise<void>;
-  /** Used on the page an invite or reset link lands on. */
+  /** Used on the page a password-reset link lands on. */
   setPassword(newPassword: string): Promise<void>;
 }
 

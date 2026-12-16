@@ -3,8 +3,8 @@
 Shared agreements for the Phase 2 work (React editor). Every Phase 2 branch
 builds against this file. Change it only through the orchestrator.
 
-Plan and open decisions: the "Codex Phase 2 plan: the React editor" doc.
-Decisions still open are marked **PENDING** below. Do not build them yet.
+Plan and decisions: the "Codex Phase 2 plan: the React editor" doc.
+All Phase 2 decisions were confirmed on 2026-12-16 (section 6).
 
 ## 1. Repo layout
 
@@ -31,8 +31,10 @@ supabase/               migrations, pgTAP tests, edge functions
     - The editor gives every block a stable id when it loads a manifest: the existing one, otherwise `b-<random 10 chars>`.
     - Saved manifests must have a unique, non-empty `id` on every block, at most 64 chars matching `[A-Za-z0-9_-]`.
 - **`bbox` and `page`:** `bbox` is required by the schema. Blocks the editor creates use `{"x0":0,"y0":0,"x1":0,"y1":0}` and no `page`.
-- **Inline text:** `content` supports `***bold italic***`, `**bold**` and `*italic*` only, and is HTML-escaped before rendering.
-    - **PENDING:** links (`[text](url)`, http/https/mailto only) wait on the inline-editing decision.
+- **Inline text:** `content` supports `***bold italic***`, `**bold**`, `*italic*` and links `[text](url)`. It is HTML-escaped before rendering.
+    - **Links:** the URL must be `https:`, `http:` or `mailto:`, at most 2 000 chars, with no whitespace or `<>"` characters.
+    - **Rendering:** links render as `<a href rel="nofollow noopener noreferrer" target="_blank">`.
+    - **Invalid links:** the reader renders them as plain text, and `save_manifest` rejects them.
 - **Images:**
     - `src` is relative: `assets/<asset_id>.<webp|png|jpg|jpeg>`, with `asset_id` matching `[A-Za-z0-9_-]{1,64}`.
     - The editor never writes absolute URLs into a manifest.
@@ -96,9 +98,11 @@ books: + current_version int null, + status_detail text null (worker progress te
     - A view `public.published_books` exposes only `id, slug, title, description, author, seo_title, seo_description, seo_tags, updated_at` for `is_published` books. anon and authenticated have SELECT on it.
     - The reader's public paths switch to this view.
 - **Realtime:** `books` is added to the `supabase_realtime` publication. RLS keeps each owner to their own rows.
-- **PENDING:**
-    - invite allow-list backstop (upload and `request_parse` gate);
-    - enhancer consent column and workflow allow-list.
+- **Enhancer consent:**
+    - `books.enhancer_consent boolean not null default false`, which owners can update.
+    - `request_parse` passes it to the parse workflow in the dispatch payload, as a strict boolean.
+    - The workflow runs `--enhance gemini` only when consent is true AND the repo variable `CODEX_ENHANCER` is `gemini`.
+    - The workflow also refuses to run with the free tier when the variable `CODEX_REQUIRE_PAID_ENHANCER` is `true`. It defaults to `false` for the test phase.
 
 ## 4. Editor ↔ backend interface
 
@@ -121,3 +125,17 @@ Both must pass the same contract test suite (`editor/src/data/backend.contract.t
 | `./dev`, `scripts/dev_worker.py`, `e2e/`, `.github/workflows/ci.yml` | E |
 | root `package.json` / `package-lock.json` | A creates it; others add their workspace only; the orchestrator regenerates the lockfile at merge |
 | this file, `editor/src/data/backend.ts` | orchestrator |
+
+## 6. Decisions (2026-12-16)
+
+- **Inline editing extras:** in scope.
+    - find & replace across the book (undoable);
+    - markdown shortcuts and a "/" menu;
+    - links (rules in section 2);
+    - multi-select with bulk actions, only if canvas time allows.
+- **Sign-up:**
+    - Open sign-up with email confirmation and a password-strength check.
+    - There is no invite gate for now; more anti-abuse layers come later.
+    - **noindex during the preview:** the editor always sends `<meta name="robots" content="noindex, nofollow">`, ships a `robots.txt` that disallows everything, and sets an `X-Robots-Tag: noindex` header via the Cloudflare Pages `_headers` file.
+    - The reader does the same while `PUBLIC_NOINDEX` is not `false`. It defaults to noindex until launch.
+- **Enhancer:** the hosted test deployment may use a free Gemini key. The paid-key requirement exists as a switch (`CODEX_REQUIRE_PAID_ENHANCER`) that is off now, and is turned on before real users arrive. Consent stays per book and off by default.
