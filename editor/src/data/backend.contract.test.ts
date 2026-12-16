@@ -1,0 +1,260 @@
+/**
+ * One behavioural suite for every CodexBackend (CONTRACTS section 4).
+ *
+ * The mock always runs. The Supabase run needs a local stack with the Phase 2
+ * migrations, a confirmed test user and a converted book they own:
+ *
+ *   CODEX_CONTRACT_SUPABASE=1 \
+ *   CODEX_CONTRACT_URL=http://127.0.0.1:54321 CODEX_CONTRACT_ANON_KEY=<local anon key> \
+ *   CODEX_CONTRACT_EMAIL=<user> CODEX_CONTRACT_PASSWORD=<password> CODEX_CONTRACT_BOOK_ID=<uuid> \
+ *   CODEX_CONTRACT_PARSE_MODE=local npm run -w editor test -- backend.contract
+ *
+ * It writes to that book (edit versions, restores) and uploads/deletes one
+ * small PDF, so never point it at a shared or production project.
+ */
+import type { CodexManifest } from '@codex/ui/types';
+import { BackendError, type BackendErrorCode, type CodexBackend } from './backend';
+import { ensureBlockIds } from './manifestRules';
+import { createMockBackend, MOCK_DEMO_USER, type MockBackend } from './mock';
+
+interface ContractContext {
+  backend: CodexBackend;
+  email: string;
+  password: string;
+  /** A converted book owned by the test user. */
+  bookId: string;
+  dispose?(): void;
+}
+
+const MISSING_ID = '00000000-0000-4000-8000-0000000000ff';
+
+async function expectCode(p: Promise<unknown>, code: BackendErrorCode): Promise<BackendError> {
+  try {
+    await p;
+  } catch (err) {
+    expect(err).toBeInstanceOf(BackendError);
+    expect((err as BackendError).code).toBe(code);
+    return err as BackendError;
+  }
+  throw new Error(`expected BackendError ${code}, but the call succeeded`);
+}
+
+function tinyPdf(name = 'contract-test.pdf'): File {
+  return new File(['%PDF-1.4\n% codex contract test\n'], name, { type: 'application/pdf' });
+}
+
+function runContract(name: string, make: () => Promise<ContractContext>) {
+  describe(`CodexBackend contract: ${name}`, () => {
+    let ctx: ContractContext;
+    let b: CodexBackend;
+
+    beforeEach(async () => {
+      ctx = await make();
+      b = ctx.backend;
+      await b.auth.signIn(ctx.email, ctx.password);
+    });
+    afterEach(async () => {
+      await b.auth.signOut().catch(() => undefined);
+      ctx.dispose?.();
+    });
+
+    describe('auth', () => {
+      it('rejects a wrong password with not_authenticated', async () => {
+        await b.auth.signOut();
+        await expectCode(b.auth.signIn(ctx.email, `${ctx.password}-wrong`), 'not_authenticated');
+      });
+
+      it('reports the session and clears it on sign-out', async () => {
+        const s = await b.auth.getSession();
+        expect(s?.email.toLowerCase()).toBe(ctx.email.toLowerCase());
+        const seen: Array<unknown> = [];
+        const off = b.auth.onSessionChange((x) => seen.push(x));
+        await b.auth.signOut();
+        expect(await b.auth.getSession()).toBeNull();
+        await vi.waitFor(() => expect(seen).toContain(null));
+        off();
+        await expectCode(b.listBooks(), 'not_authenticated');
+      });
+
+      it('accepts a password-reset request without revealing whether the account exists', async () => {
+        await expect(b.auth.sendPasswordReset('nobody-here@example.invalid')).resolves.toBeUndefined();
+      });
+    });
+
+    describe('books', () => {
+      it('lists the user’s books with their status', async () => {
+        const books = await b.listBooks();
+        const book = books.find((x) => x.id === ctx.bookId);
+        expect(book).toBeDefined();
+        expect(['processing', 'completed', 'failed']).toContain(book!.status);
+        expect(typeof book!.updatedAt).toBe('string');
+      });
+
+      it('returns details, and not_found for unknown books', async () => {
+        const d = await b.getBook(ctx.bookId);
+        expect(d.id).toBe(ctx.bookId);
+        expect(Array.isArray(d.seoTags)).toBe(true);
+        expect(typeof d.enhancerConsent).toBe('boolean');
+        await expectCode(b.getBook(MISSING_ID), 'not_found');
+      });
+
+      it('updates editable fields', async () => {
+        const before = await b.getBook(ctx.bookId);
+        try {
+          const after = await b.updateBook(ctx.bookId, { author: 'Contract Test', seoTags: ['a', 'b'], enhancerConsent: true });
+          expect(after.author).toBe('Contract Test');
+          expect(after.seoTags).toEqual(['a', 'b']);
+          expect(after.enhancerConsent).toBe(true);
+          expect((await b.getBook(ctx.bookId)).author).toBe('Contract Test');
+        } finally {
+          await b.updateBook(ctx.bookId, { author: before.author, seoTags: before.seoTags, enhancerConsent: before.enhancerConsent });
+        }
+        await expectCode(b.updateBook(MISSING_ID, { author: 'x' }), 'not_found');
+      });
+
+      it('streams updates of the user’s books', async () => {
+        const seen: string[] = [];
+        const off = b.subscribeBooks((s) => seen.push(s.id));
+        try {
+          // Realtime needs a moment to join before changes are delivered.
+          await new Promise((r) => setTimeout(r, name === 'mock' ? 0 : 1500));
+          const d = await b.getBook(ctx.bookId);
+          await b.updateBook(ctx.bookId, { description: d.description });
+          await vi.waitFor(() => expect(seen).toContain(ctx.bookId), { timeout: 5000 });
+        } finally {
+          off();
+        }
+      });
+    });
+
+    describe('manifests and versions', () => {
+      it('loads the current version with a revision', async () => {
+        const m = await b.getManifest(ctx.bookId);
+        expect(Number.isFinite(m.revision)).toBe(true);
+        expect(m.assetPrefix).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
+        expect(typeof m.manifest.meta.title).toBe('string');
+        const versions = await b.listVersions(ctx.bookId);
+        expect(versions.filter((v) => v.isCurrent).map((v) => v.version)).toEqual([m.version]);
+        await expectCode(b.getManifest(ctx.bookId, 999_999), 'not_found');
+        await expectCode(b.getManifest(MISSING_ID), 'not_found');
+      });
+
+      it('saves with the current revision and rejects a stale one', async () => {
+        const m = await b.getManifest(ctx.bookId);
+        const manifest: CodexManifest = ensureBlockIds(m.manifest);
+        manifest.meta = { ...manifest.meta, description: `contract ${Date.now()}` };
+        const saved = await b.saveManifest(ctx.bookId, m.revision, manifest);
+        expect(saved.revision).not.toBe(m.revision);
+        const reloaded = await b.getManifest(ctx.bookId);
+        expect(reloaded.version).toBe(saved.version);
+        expect(reloaded.revision).toBe(saved.revision);
+        expect(reloaded.manifest.meta.description).toBe(manifest.meta.description);
+
+        await expectCode(b.saveManifest(ctx.bookId, m.revision, manifest), 'version_conflict');
+
+        // A second save right after the first is coalesced into the same edit version.
+        const again = await b.saveManifest(ctx.bookId, saved.revision, manifest);
+        expect(again.version).toBe(saved.version);
+      });
+
+      it('rejects invalid manifests with a detail', async () => {
+        const m = await b.getManifest(ctx.bookId);
+        const manifest = ensureBlockIds(m.manifest);
+        const blocks = manifest.blocks ?? [];
+        const bad: CodexManifest = {
+          ...manifest,
+          blocks: [...blocks, { id: 'dup', type: 'p', content: 'x', bbox: { x0: 0, y0: 0, x1: 0, y1: 0 } }, { id: 'dup', type: 'p', content: 'y', bbox: { x0: 0, y0: 0, x1: 0, y1: 0 } }],
+        };
+        const err = await expectCode(b.saveManifest(ctx.bookId, m.revision, bad), 'invalid_manifest');
+        expect(err.detail).toBeTruthy();
+        const badImage: CodexManifest = {
+          ...manifest,
+          blocks: [...blocks, { id: 'img-x', type: 'image', content: '', src: 'https://example.com/x.png', bbox: { x0: 0, y0: 0, x1: 0, y1: 0 } }],
+        };
+        await expectCode(b.saveManifest(ctx.bookId, m.revision, badImage), 'invalid_manifest');
+      });
+
+      it('restores an older version as a new current version', async () => {
+        const versions = await b.listVersions(ctx.bookId);
+        const oldest = versions[versions.length - 1];
+        const cur = await b.getManifest(ctx.bookId);
+        const r = await b.restoreVersion(ctx.bookId, oldest.version, cur.revision);
+        expect(r.version).toBeGreaterThan(cur.version);
+        const after = await b.listVersions(ctx.bookId);
+        const restored = after.find((v) => v.version === r.version)!;
+        expect(restored.source).toBe('revert');
+        expect(restored.isCurrent).toBe(true);
+        await expectCode(b.restoreVersion(ctx.bookId, oldest.version, cur.revision), 'version_conflict');
+        const now = await b.getManifest(ctx.bookId);
+        await expectCode(b.restoreVersion(ctx.bookId, 999_999, now.revision), 'not_found');
+      });
+
+      it('resolves only well-formed image sources', async () => {
+        const urls = await b.resolveImageUrls(ctx.bookId, 'p1', ['assets/fig-1.webp', '../../etc/passwd', 'https://evil.example/x.png']);
+        expect(Object.keys(urls).every((k) => k === 'assets/fig-1.webp')).toBe(true);
+        expect(await b.resolveImageUrls(ctx.bookId, '../x', ['assets/fig-1.webp'])).toEqual({});
+      });
+    });
+
+    describe('upload, re-parse and delete', () => {
+      it('rejects files that are not PDFs', async () => {
+        const notPdf = new File(['hello'], 'notes.txt', { type: 'text/plain' });
+        await expectCode(b.uploadPdf(notPdf), 'invalid_file');
+        const fake = new File(['PK\u0003\u0004 not a pdf'], 'fake.pdf', { type: 'application/pdf' });
+        const err = await expectCode(b.uploadPdf(fake), 'invalid_file');
+        expect(err.detail).toMatch(/PDF/);
+      });
+
+      it('uploads, rate-limits an immediate re-parse, and deletes', async () => {
+        const progress: number[] = [];
+        const book = await b.uploadPdf(tinyPdf(), (p) => progress.push(p.loaded));
+        try {
+          expect(book.status).toBe('processing');
+          expect(book.title).toBe('contract-test');
+          expect(book.slug).toMatch(/^[a-z0-9]+(-[a-z0-9]+)*$/);
+          expect(progress.length).toBeGreaterThan(0);
+          expect((await b.listBooks()).some((x) => x.id === book.id)).toBe(true);
+          await expectCode(b.requestParse(book.id), 'rate_limited');
+        } finally {
+          await b.deleteBook(book.id);
+        }
+        expect((await b.listBooks()).some((x) => x.id === book.id)).toBe(false);
+        await expectCode(b.deleteBook(book.id), 'not_found');
+        await expectCode(b.requestParse(book.id), 'not_found');
+      });
+    });
+  });
+}
+
+runContract('mock', async () => {
+  const mock: MockBackend = createMockBackend({ parseStepMs: 5, uploadStepMs: 1, autoProcessSeed: false });
+  return {
+    backend: mock,
+    email: MOCK_DEMO_USER.email,
+    password: MOCK_DEMO_USER.password,
+    bookId: mock.debug.seedIds.garden,
+    dispose: () => mock.debug.dispose(),
+  };
+});
+
+const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
+if (env.CODEX_CONTRACT_SUPABASE === '1') {
+  runContract('supabase', async () => {
+    const { createSupabaseBackend } = await import('./supabase');
+    return {
+      backend: createSupabaseBackend({
+        url: env.CODEX_CONTRACT_URL ?? 'http://127.0.0.1:54321',
+        anonKey: env.CODEX_CONTRACT_ANON_KEY ?? '',
+        parseMode: env.CODEX_CONTRACT_PARSE_MODE === 'hosted' ? 'hosted' : 'local',
+        siteUrl: 'http://localhost:5173',
+      }),
+      email: env.CODEX_CONTRACT_EMAIL ?? '',
+      password: env.CODEX_CONTRACT_PASSWORD ?? '',
+      bookId: env.CODEX_CONTRACT_BOOK_ID ?? '',
+    };
+  });
+} else {
+  describe.skip('CodexBackend contract: supabase (set CODEX_CONTRACT_SUPABASE=1 against a local stack)', () => {
+    it('is skipped by default', () => undefined);
+  });
+}
