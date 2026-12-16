@@ -15,6 +15,7 @@
   },
   "dependencies": {
     "@astrojs/react": "^5.0.2",
+    "@codex/ui": "*",
     "@nanostores/react": "^1.1.0",
     "@tailwindcss/vite": "^4.2.2",
     "@types/react": "^19.2.14",
@@ -27,16 +28,12 @@
     "react-dom": "^19.2.4",
     "tailwindcss": "^4.2.2"
   },
-  "overrides": {
-    "@vite-pwa/astro": {
-      "astro": "$astro"
-    },
-    "@astrojs/astro2tsx": "0.1.5"
-  },
   "license": "AGPL-3.0-only",
   "devDependencies": {
     "@astrojs/check": "^0.9.12",
+    "@types/node": "^22.20.8",
     "typescript": "^5.9.3",
+    "vite": "^7.3.1",
     "vitest": "^5.1.2"
   }
 }

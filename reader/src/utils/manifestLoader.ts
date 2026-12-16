@@ -42,8 +42,9 @@ export function validateManifest(data: any): asserts data is CodexManifest {
     if (!block || typeof block !== 'object') {
       throw new Error(`Block at index ${i} must be an object`);
     }
-    if (typeof block.page !== 'number') {
-      throw new Error(`Block at index ${i} must have a page number`);
+    // `page` is optional: blocks created in the editor have none (CONTRACTS section 2).
+    if (block.page !== undefined && typeof block.page !== 'number') {
+      throw new Error(`Block at index ${i} has a non-numeric page`);
     }
     if (!VALID_BLOCK_TYPES.has(block.type)) {
       throw new Error(`Invalid block type at index ${i}: ${block.type}`);
