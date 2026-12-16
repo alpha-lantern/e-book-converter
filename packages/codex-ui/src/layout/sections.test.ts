@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { CodexBlock } from '../types/codex';
+import type { CodexBlock } from '../types';
 import { splitIntoSections } from './sections';
-import { assetBaseFromManifestUrl } from './bundledManifest';
 
 const bbox = { x0: 0, y0: 0, x1: 1, y1: 1 };
 const b = (type: CodexBlock['type'], content: string): CodexBlock => ({ type, content, page: 1, bbox });
@@ -35,17 +34,5 @@ describe('splitIntoSections', () => {
 
   it('returns everything as one section without chapters', () => {
     expect(splitIntoSections(blocks, [])).toEqual([blocks]);
-  });
-});
-
-describe('assetBaseFromManifestUrl', () => {
-  it.each([
-    ['https://cdn.example.com/books/x/manifest.json?v=1', 'https://cdn.example.com/books/x'],
-    ['/data/book.json', '/data'],
-    ['/book.json', ''],
-    ['javascript:alert(1)', undefined],
-    ['//evil.example/book.json', undefined],
-  ])('%s -> %s', (url, expected) => {
-    expect(assetBaseFromManifestUrl(url)).toBe(expected);
   });
 });

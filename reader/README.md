@@ -13,12 +13,21 @@ From the repo root, the easiest path is:
 ./dev reader                                  # copies ./manifest.json to src/fixtures/local_manifest.json (gitignored) and starts the dev server
 ```
 
-Or directly in this folder:
+Or directly: the reader is an npm workspace, so install once from the repo root
+(one root `package-lock.json`; the root `overrides` cover Astro 6 vs `@vite-pwa/astro`'s peer range):
 
 ```bash
-npm install --legacy-peer-deps   # Astro 6 is newer than @vite-pwa/astro's declared peer range
-npm run dev                      # http://localhost:4321
+npm install                      # from the repo root
+npm run -w reader dev            # http://localhost:4321
 ```
+
+Block rendering (headings, paragraphs, lists, figures, YouTube widgets, inline
+markup) lives in the shared package `@codex/ui` (`packages/codex-ui/`), which
+the editor uses too. `src/styles/global.css` adds it to Tailwind's `@source`.
+
+Search engines: until launch the build emits `<meta name="robots" content="noindex, nofollow">`,
+a disallow-all `robots.txt` and a Cloudflare Pages `_headers` file with `X-Robots-Tag`.
+Build with `PUBLIC_NOINDEX=false` to turn all three off.
 
 | Command | Action |
 | :--- | :--- |
@@ -48,7 +57,7 @@ src/
 └── fixtures/       mock_manifest.json (committed, synthetic) and local_manifest.json (gitignored, your own book)
 ```
 
-The manifest types are derived from the Python Pydantic models. The generated JSON Schema at `src/types/codex.schema.json` is the authoritative description of the format; run `python scripts/gen_types.py` from the repo root to regenerate the types (`--check` verifies they are in sync).
+The manifest types are derived from the Python Pydantic models. The generated JSON Schema at `packages/codex-ui/src/types/codex.schema.json` (repo root) is the authoritative description of the format; run `python scripts/gen_types.py` from the repo root to regenerate the types (`--check` verifies they are in sync).
 
 ### Fixtures and private content
 

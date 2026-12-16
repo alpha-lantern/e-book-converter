@@ -132,7 +132,7 @@ PYTHONPATH=engine python -m pytest engine/tests -q
 
 Notes:
 
-- The reader is installed with `npm install --legacy-peer-deps` because Astro 6 is newer than `@vite-pwa/astro`'s declared peer range. `./dev` handles this for you.
+- JavaScript packages (`reader`, `packages/codex-ui`, `editor`) are npm workspaces: run `npm install` once at the repo root (single root `package-lock.json`). Astro 6 vs `@vite-pwa/astro`'s peer range is handled by the root `overrides`.
 - Export limitation: the export currently builds the reader with the manifest baked in at build time (`reader/src/fixtures/local_manifest.json` if present, which `./dev reader` refreshes from `./manifest.json`; otherwise the synthetic `mock_manifest.json`). The `data/book.json` file the export step adds to the zip is not read by the reader yet, so run `./dev reader` (or copy your manifest to `reader/src/fixtures/local_manifest.json`) before exporting.
 
 ## Private and client documents
@@ -152,7 +152,7 @@ To run the full upload → parse → preview flow you need your own:
 3. **GitHub Actions secrets** on your fork, used by `parse.yml`: `NEXT_PUBLIC_SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`. The optional repository variable `CODEX_PIPELINE` selects the parser (default `v2`).
 4. **Local `.env`**: copy `.env.example` and fill in your project's values. Note that `./dev admin` currently reads `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY`, while `.env.example` lists `SUPABASE_URL` / `SUPABASE_ANON_KEY`; set the `NEXT_PUBLIC_*` names too until this is unified. Never commit `.env`, and never expose the service-role key to the browser.
 
-The manifest format is documented in [`docs/codex_specification.md`](docs/codex_specification.md); the generated JSON Schema at `reader/src/types/codex.schema.json` is authoritative. The database is described in [`docs/database_schema.md`](docs/database_schema.md).
+The manifest format is documented in [`docs/codex_specification.md`](docs/codex_specification.md); the generated JSON Schema at `packages/codex-ui/src/types/codex.schema.json` is authoritative. The database is described in [`docs/database_schema.md`](docs/database_schema.md).
 
 ## License
 

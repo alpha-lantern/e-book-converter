@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate the reader's TypeScript manifest types from the engine's Pydantic models.
+"""Generate the shared TypeScript manifest types from the engine's Pydantic models.
 
 The Pydantic models in engine/codex_engine/models.py are the single source of
 truth for the Codex manifest format. This script exports their JSON Schema
@@ -7,8 +7,11 @@ truth for the Codex manifest format. This script exports their JSON Schema
 it into TypeScript with a small, dependency-free schema -> TS translator.
 
 Outputs:
-    reader/src/types/codex.schema.json   JSON Schema of CodexManifest
-    reader/src/types/codex.generated.ts  TypeScript types (+ enum value arrays)
+    packages/codex-ui/src/types/codex.schema.json   JSON Schema of CodexManifest
+    packages/codex-ui/src/types/codex.generated.ts  TypeScript types (+ enum value arrays)
+
+The reader (reader/src/types/codex.ts) and the editor import them via
+`@codex/ui/types`.
 
 Usage (from the repo root):
     python scripts/gen_types.py           # (re)write the generated files
@@ -31,7 +34,7 @@ from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 ENGINE_DIR = REPO_ROOT / "engine"
-TYPES_DIR = REPO_ROOT / "reader" / "src" / "types"
+TYPES_DIR = REPO_ROOT / "packages" / "codex-ui" / "src" / "types"
 SCHEMA_PATH = TYPES_DIR / "codex.schema.json"
 TS_PATH = TYPES_DIR / "codex.generated.ts"
 

@@ -2,7 +2,7 @@
 
 This document describes the semantic data structure of a **Codex Manifest**, the core output of the Project Codex Semantic Parser.
 
-> **Authoritative source:** the generated JSON Schema at `reader/src/types/codex.schema.json` (generated from the Pydantic models in `engine/codex_engine/models.py`) is the source of truth for the manifest format. This page is a human-readable overview and may lag behind it; where they disagree, the schema wins.
+> **Authoritative source:** the generated JSON Schema at `packages/codex-ui/src/types/codex.schema.json` (generated from the Pydantic models in `engine/codex_engine/models.py`) is the source of truth for the manifest format. This page is a human-readable overview and may lag behind it; where they disagree, the schema wins.
 
 ## 1. Overview
 

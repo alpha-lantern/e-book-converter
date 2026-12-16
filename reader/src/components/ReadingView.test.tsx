@@ -30,7 +30,7 @@ describe('ReadingView', () => {
       b('li', '<b>x</b> **bold**', { list: { list_id: 1, depth: 0, ordered: false } }),
       b('li', 'sub', { list: { list_id: 1, depth: 1, ordered: true } }),
     ]);
-    expect(html).toMatch(/^<div.*<ul[^>]*><li><span>&lt;b&gt;x&lt;\/b&gt; <strong>bold<\/strong><\/span><ol[^>]*><li><span>sub<\/span><\/li><\/ol><\/li><\/ul>/);
+    expect(html).toMatch(/^<div.*<ul[^>]*><li data-block-id=\"b\d+\"><span>&lt;b&gt;x&lt;\/b&gt; <strong>bold<\/strong><\/span><ol[^>]*><li data-block-id=\"b\d+\"><span>sub<\/span><\/li><\/ol><\/li><\/ul>/);
   });
 
   it('renders an image with its caption as a lazy figure without layout shift', () => {
@@ -56,5 +56,23 @@ describe('ReadingView', () => {
   it('uses an empty alt for images without alt text', () => {
     const html = render([b('image', '', { src: 'https://cdn.example.com/a.webp' })]);
     expect(html).toContain('alt=""');
+  });
+
+  it('skips hidden blocks and drops non-YouTube widgets', () => {
+    const html = render([
+      b('p', 'shown'),
+      b('p', 'secret', { properties: { hidden: true } }),
+      b('widget', '', { properties: { kind: 'counter' } }),
+    ]);
+    expect(html).toContain('shown');
+    expect(html).not.toContain('secret');
+    expect(html).not.toContain('Widget Placeholder');
+    expect(html).not.toContain('counter');
+  });
+
+  it('renders a valid YouTube widget as a click-to-load embed', () => {
+    const html = render([b('widget', '', { properties: { kind: 'youtube', video_id: 'dQw4w9WgXcQ', title: 'Demo' } })]);
+    expect(html).toContain('aria-label="Play video: Demo"');
+    expect(html).not.toContain('<iframe');
   });
 });
