@@ -15,13 +15,13 @@ It is aimed at authors and small publishers who have a book or guide as a PDF an
 - Supports SEO metadata (title, description, keywords) that is synced from the `books` table into the manifest.
 - Supports one interactive widget: a YouTube embed.
 
-Not implemented yet: OCR for scanned PDFs (see below), other widget types, and one-click PWA export from the admin UI (export is a CLI step today).
+Not implemented yet: other widget types, and one-click PWA export from the admin UI (export is a CLI step today).
 
 ## How the parser works
 
 The default parser ("v2") is a pipeline of separately tested stages in [`engine/codex_engine/pipeline/`](engine/codex_engine/pipeline/). The data passed between them is defined in [`pipeline/ir.py`](engine/codex_engine/pipeline/ir.py).
 
-1. **extract**: reads the PDF's text layer character by character and rebuilds visual lines (word spacing, drop caps, duplicate draws, zero-width characters), plus page images re-encoded as WebP.
+1. **extract**: reads the PDF's text layer character by character and rebuilds visual lines (word spacing, drop caps, duplicate draws, zero-width characters), plus page images re-encoded as WebP. Pages without a usable text layer are read with OCR when Tesseract is installed (see below).
 2. **furniture**: removes running headers, footers and page numbers.
 3. **layout**: detects columns and sidebars and puts lines into reading order.
 4. **structure**: joins lines into paragraphs (including across pages and columns, with line-end hyphens repaired) and classifies headings, list items and captions.
@@ -29,7 +29,21 @@ The default parser ("v2") is a pipeline of separately tested stages in [`engine/
 
 An optional AI enhancer stage can run between structure and assemble; it is off by default (see below). The legacy line-per-block parser ("v1") is still available with `--pipeline v1` or `CODEX_PIPELINE=v1`.
 
-**Scanned PDFs:** pages without a text layer (scanned or outlined text) are detected and reported in the manifest's `meta.warnings` (`no_text_layer: ...`). OCR is not supported yet, so their text is not recovered.
+### Scanned PDFs (OCR)
+
+Pages without a usable text layer (scans, or designed PDFs whose text was converted to vector outlines) are read with OCR through Tesseract, which PyMuPDF has built in; it only needs Tesseract's language data on the machine. Pages that have a real text layer are never OCR'd.
+
+- **Automatic when installed.** With the default `CODEX_OCR=auto`, OCR runs only if Tesseract is installed. Without it, those pages stay empty, and `meta.warnings` gets `no_text_layer: ...` plus `ocr_unavailable: ...`. `CODEX_OCR=off` disables OCR.
+- **Install Tesseract:**
+  - Debian, Ubuntu, WSL: `sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-spa`
+  - macOS: `brew install tesseract tesseract-lang` (`tesseract-lang` adds Spanish and the other languages)
+  - Language data in a custom folder: set `TESSDATA_PREFIX` to that folder.
+- **Languages:** `CODEX_OCR_LANG` (default `eng+spa`; `+` joins several). Languages without installed data are skipped, with an `ocr_language_missing` warning.
+- **Limits:** `CODEX_OCR_DPI` (default 300), `CODEX_OCR_MAX_PAGES` (default 300 OCR pages per document) and `CODEX_OCR_MAX_SECONDS` (default 600 s of OCR per document). Pages beyond a limit stay empty (`ocr_skipped`).
+- **Speed:** expect a few seconds per page, so a 200-page scanned book takes minutes rather than seconds. This is an estimate: it was not measured on a real scanned book yet.
+- **Quality:** OCR text can contain recognition errors, and it has no bold, italic or font information, so headings are found from size and layout only. The scan image itself is not kept on pages where OCR found text (the reader would otherwise show the scan and the text). Warnings: `ocr_used` (pages read with OCR), `ocr_low_confidence` (many unreadable words; a heuristic, because Tesseract's own confidence is not exposed), `ocr_no_text`, `ocr_failed`.
+
+The hosted parse workflow installs Tesseract with English and Spanish. A book whose pages are all textless and where OCR recovered nothing is marked failed with a message to the user.
 
 ### AI enhancer (optional, off by default)
 

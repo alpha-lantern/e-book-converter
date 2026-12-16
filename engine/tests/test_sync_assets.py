@@ -287,6 +287,60 @@ def test_scanned_detection():
     assert not sync_manifest.is_scanned_without_text(_manifest(warnings=["other: no_text_layer"]))
 
 
+def test_scanned_detection_with_ocr():
+    # OCR recovered every page: no no_text_layer warning, text blocks -> stored normally.
+    assert not sync_manifest.is_scanned_without_text(
+        _manifest([_block("p", "Recovered text")], warnings=["ocr_used: pages 1-3 read with OCR"]))
+    # OCR recovered some pages only: the rest keep no_text_layer, but text exists -> stored.
+    assert not sync_manifest.is_scanned_without_text(
+        _manifest([_block("p", "Recovered")], warnings=["no_text_layer: page 3", "ocr_used: pages 1-2",
+                                                        "ocr_no_text: OCR found no text on page 3"]))
+    # OCR unavailable or found nothing: still rejected.
+    for extra in ("ocr_unavailable: Tesseract OCR is not installed", "ocr_no_text: page 1",
+                  "ocr_failed: page 1", "ocr_skipped: page 1"):
+        assert sync_manifest.is_scanned_without_text(_manifest(warnings=["no_text_layer: page 1", extra]))
+
+
+def test_scanned_error_log_says_whether_ocr_was_tried():
+    plain = _manifest(warnings=["no_text_layer: page 1"])
+    unavailable = _manifest(warnings=["no_text_layer: page 1", "ocr_unavailable: not installed"])
+    tried = _manifest(warnings=["no_text_layer: page 1", "ocr_no_text: OCR found no text on page 1"])
+    failed = _manifest(warnings=["no_text_layer: page 1", "ocr_failed: OCR raised an error on page 1"])
+    assert sync_manifest.scanned_error_log(plain) == sync_manifest.SCANNED_PDF_ERROR_LOG
+    assert sync_manifest.scanned_error_log(unavailable) == sync_manifest.SCANNED_PDF_ERROR_LOG
+    assert sync_manifest.scanned_error_log(tried) == sync_manifest.SCANNED_OCR_FAILED_ERROR_LOG
+    assert sync_manifest.scanned_error_log(failed) == sync_manifest.SCANNED_OCR_FAILED_ERROR_LOG
+
+
+def test_sync_rejects_unreadable_scan_after_ocr(tmp_path, monkeypatch, supabase_env):
+    patches = []
+
+    def handler(request):
+        assert request.method == "PATCH", "nothing may be stored when OCR found no text"
+        patches.append(json.loads(request.content))
+        return httpx.Response(200, json=[{"id": BOOK}])
+
+    _patch_client(monkeypatch, handler)
+    m = _manifest([], warnings=["no_text_layer: page 1", "ocr_no_text: OCR found no text on page 1"])
+    assert sync_manifest.main(["x", BOOK, _write(tmp_path, m)]) == 0
+    assert patches == [{"status": "failed", "error_log": sync_manifest.SCANNED_OCR_FAILED_ERROR_LOG}]
+
+
+def test_sync_stores_ocr_book(tmp_path, monkeypatch, supabase_env):
+    methods = []
+
+    def handler(request):
+        methods.append(request.method)
+        if request.method == "PATCH":
+            assert json.loads(request.content)["status"] == "completed"
+        return httpx.Response(201 if request.method == "POST" else 200, json=[{"id": BOOK}])
+
+    _patch_client(monkeypatch, handler)
+    m = _manifest([_block("p", "Text read with OCR")], warnings=["ocr_used: page 1 read with OCR"])
+    assert sync_manifest.main(["x", BOOK, _write(tmp_path, m)]) == 0
+    assert methods == ["POST", "PATCH"]
+
+
 def test_workflow_uses_codex_out_dir_and_v2():
     text = (REPO_ROOT / ".github/workflows/parse.yml").read_text(encoding="utf-8")
     assert "CODEX_PIPELINE: ${{ vars.CODEX_PIPELINE || 'v2' }}" in text
