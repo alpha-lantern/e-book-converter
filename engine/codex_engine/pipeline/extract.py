@@ -64,7 +64,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 import fitz
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from .ir import BBox, Document, ImageRef, Line, Page, Span
 
@@ -1436,6 +1436,161 @@ def _drop_overlapping(lines: list[Line]) -> list[Line]:
     return keep
 
 
+# --------------------------------------------------------------------------- missed text
+#
+# Tesseract's page layout analysis sometimes drops whole regions, typically display type
+# (a 22-28 pt title above smaller text): the page OCR returns no word for them at all.
+# ``_recover_missed_text`` looks for text-like ink that no OCR line covers and OCRs each
+# such region on its own:
+#
+# * Ink left after blanking every OCR line box (padded by ``_RECOVER_PAD_PX``) is cut into
+#   horizontal bands (row runs, gaps up to a quarter of the typical OCR line height
+#   bridged), and each band into pieces (column runs, gaps up to the band height bridged).
+# * A piece is a candidate when it looks like a line of text: height between
+#   ``_RECOVER_MIN_H`` and ``_RECOVER_MAX_H`` x the typical OCR line height, at least
+#   ``_RECOVER_MIN_ASPECT`` times as wide as tall, and an ink share between
+#   ``_RECOVER_MIN_INK`` and ``_RECOVER_MAX_INK`` (dust and rules are too small or thin,
+#   photos too tall or too dense).
+# * At most ``_RECOVER_MAX_REGIONS`` candidates (largest first, ``_RECOVER_MAX_AREA`` of
+#   the page in total) are rendered at ``_RECOVER_DPI`` with a margin and OCR'd alone;
+#   words whose text looks like garbage (``_ocr_low_confidence`` rule) are discarded.
+#   The words join the page's OCR output in page coordinates and go through the same
+#   measuring and line building as the rest.
+
+_RECOVER_PAD_PX = 3
+_RECOVER_REDUCE = 4
+_RECOVER_MIN_H = 0.6
+_RECOVER_MAX_H = 5.0
+_RECOVER_MIN_ASPECT = 1.5
+_RECOVER_MIN_INK, _RECOVER_MAX_INK = 0.04, 0.6
+_RECOVER_MAX_REGIONS = 6
+_RECOVER_MAX_AREA = 0.3
+_RECOVER_DPI = 150
+_RECOVER_MARGIN = 0.4           # margin around a region, x its height
+
+
+def _raw_line_boxes(raw: dict) -> list[tuple[float, float, float, float]]:
+    return [tuple(ln["bbox"]) for b in raw.get("blocks", []) if b.get("type") == 0
+            for ln in b.get("lines", []) if any((ch.get("c") or "").strip()
+                                                 for sp in ln.get("spans", []) for ch in (sp.get("chars") or []))]
+
+
+def _uncovered_regions(raw: dict, raster: "_OcrRaster", page_rect: fitz.Rect) -> list[fitz.Rect]:
+    """Text-like ink regions that no OCR line covers (see above), in page coordinates."""
+    boxes = _raw_line_boxes(raw)
+    heights = sorted(b[3] - b[1] for b in boxes if b[3] > b[1])
+    typical = heights[len(heights) // 2] if heights else 12.0
+    ink = raster.ink.copy()
+    draw = ImageDraw.Draw(ink)
+    for x0, y0, x1, y1 in boxes:
+        draw.rectangle((int(x0 * raster.sx) - _RECOVER_PAD_PX, int(y0 * raster.sy) - _RECOVER_PAD_PX,
+                        int(x1 * raster.sx) + _RECOVER_PAD_PX, int(y1 * raster.sy) + _RECOVER_PAD_PX), fill=0)
+    if ink.getbbox() is None:
+        return []
+    # Work on a 4x smaller copy where a cell is ink when over a third of it is: dust
+    # specks vanish, strokes of text remain.
+    k = _RECOVER_REDUCE
+    ink = ink.reduce(k).point([255 if v > 85 else 0 for v in range(256)])
+    sx, sy = raster.sx / k, raster.sy / k
+    typ_px = typical * sy
+    rows = _runs(_OcrRaster._profile(ink, rows=True))
+    bands: list[list[int]] = []
+    for a, b in rows:
+        if bands and a - bands[-1][1] <= 0.25 * typ_px:
+            bands[-1][1] = b
+        else:
+            bands.append([a, b])
+    out: list[tuple[float, fitz.Rect]] = []
+    for r0, r1 in bands:
+        h = r1 - r0
+        if not (_RECOVER_MIN_H * typ_px <= h <= _RECOVER_MAX_H * typ_px):
+            continue
+        band = ink.crop((0, r0, ink.width, r1))
+        pieces: list[list[int]] = []
+        for a, b in _runs(_OcrRaster._profile(band, rows=False)):
+            if pieces and a - pieces[-1][1] <= h:
+                pieces[-1][1] = b
+            else:
+                pieces.append([a, b])
+        for c0, c1 in pieces:
+            w = c1 - c0
+            if w < _RECOVER_MIN_ASPECT * h:
+                continue
+            share = band.crop((c0, 0, c1, h)).histogram()[255] / float(w * h)
+            if not (_RECOVER_MIN_INK <= share <= _RECOVER_MAX_INK):
+                continue
+            m = _RECOVER_MARGIN * h
+            rect = fitz.Rect((c0 - m) / sx, (r0 - m) / sy, (c1 + m) / sx, (r1 + m) / sy) & page_rect
+            if not rect.is_empty:
+                out.append((w * h, rect))
+    out.sort(key=lambda t: -t[0])
+    page_area = page_rect.width * page_rect.height
+    chosen: list[fitz.Rect] = []
+    area = 0.0
+    for _, rect in out[:_RECOVER_MAX_REGIONS]:
+        if area + rect.width * rect.height > _RECOVER_MAX_AREA * page_area:
+            continue
+        area += rect.width * rect.height
+        chosen.append(rect)
+    return chosen
+
+
+def _ocr_region_raw(page: fitz.Page, clip: fitz.Rect, engine: _OcrEngine) -> list[dict]:
+    """OCR one region on its own; rawdict text blocks mapped into page coordinates."""
+    pix = page.get_pixmap(dpi=_RECOVER_DPI, clip=clip)
+    with fitz.open("pdf", pix.pdfocr_tobytes(language=engine.language, tessdata=engine.tessdata)) as doc:
+        sub = doc[0]
+        raw = sub.get_text("rawdict", flags=_TEXT_FLAGS)
+        sx = clip.width / sub.rect.width if sub.rect.width else 1.0
+        sy = clip.height / sub.rect.height if sub.rect.height else 1.0
+
+    def box(b):
+        return (clip.x0 + b[0] * sx, clip.y0 + b[1] * sy, clip.x0 + b[2] * sx, clip.y0 + b[3] * sy)
+
+    def pt(o):
+        return (clip.x0 + o[0] * sx, clip.y0 + o[1] * sy)
+    blocks = []
+    for b in raw.get("blocks", []):
+        if b.get("type") != 0:
+            continue
+        lines = []
+        for ln in b.get("lines", []):
+            spans = []
+            for sp in ln.get("spans", []):
+                chars = [{**ch, "bbox": box(ch["bbox"]), "origin": pt(ch["origin"])} for ch in (sp.get("chars") or [])]
+                spans.append({**sp, "size": (sp.get("size") or 0.0) * sy, "bbox": box(sp["bbox"]),
+                              "origin": pt(sp["origin"]), "chars": chars})
+            lines.append({**ln, "bbox": box(ln["bbox"]), "spans": spans})
+        blocks.append({**b, "bbox": box(b["bbox"]), "lines": lines})
+    return blocks
+
+
+def _recover_missed_text(page: fitz.Page, raw: dict, raster: "_OcrRaster", engine: _OcrEngine) -> dict:
+    """Add OCR text for text-like regions the page OCR missed (see above). Never raises."""
+    try:
+        regions = _uncovered_regions(raw, raster, page.rect)
+    except Exception:
+        return raw
+    added: list[dict] = []
+    for clip in regions:
+        try:
+            blocks = _ocr_region_raw(page, clip, engine)
+        except Exception:   # Tesseract/MuPDF error on a region: skip it
+            continue
+        text = " ".join(ch.get("c", "") for b in blocks for ln in b["lines"] for sp in ln["spans"]
+                        for ch in sp["chars"])
+        words = text.split()
+        if not any(any(c.isalnum() for c in w) for w in words):
+            continue
+        plausible = sum(1 for w in words if _WORD_RE.match(w))
+        if plausible / len(words) < _OCR_LOW_CONF_RATIO:
+            continue
+        added.extend(blocks)
+    if not added:
+        return raw
+    return {**raw, "blocks": list(raw.get("blocks", [])) + added}
+
+
 def _lines_from_ocr(page: fitz.Page, engine: _OcrEngine, dpi: int = _OCR_DEFAULT_DPI,
                     face_pool: Optional[dict] = None) -> list[Line]:
     """OCR text source: same fragment/line builder as the text layer, without style hints.
@@ -1443,6 +1598,7 @@ def _lines_from_ocr(page: fitz.Page, engine: _OcrEngine, dpi: int = _OCR_DEFAULT
     raw = _ocr_textpage_raw(page, engine, dpi)
     raster = _OcrRaster.of(page, dpi)
     if raster is not None:
+        raw = _recover_missed_text(page, raw, raster, engine)
         raw = _refine_ocr_raw(raw, raster, face_pool)
     frags = _frags_from_rawdict(raw)
     for f in frags:

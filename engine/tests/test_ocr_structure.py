@@ -280,6 +280,47 @@ def _spanish_page():
     return [p]
 
 
+def _magazine_page(title_size=26.0, two_columns=True, title="Bringing Order to the Kitchen"):
+    """A display title (large type) above a smaller standfirst and the body."""
+    def p(flow):
+        top = flow()
+        st = top.st
+        size, font = title_size, st.head_font
+        top.y += size * 0.9
+        space = _len(" ", font, size)
+        for words in _wrap(title, font, size, top.x1 - top.x0, space):
+            top.y += size * 1.15
+            _draw_words(top.page, top.x0, top.y, words, font, size, space)
+        top.y += size * 0.5
+        top.expected.append({"type": "h1", "text": title})
+        stand = ("Small habits keep a busy kitchen calm: a place for everything, a weekly plan "
+                 "and a list that everyone can read.")
+        st_size = 13.0
+        sp = _len(" ", st.body_font, st_size)
+        for words in _wrap(stand, st.body_font, st_size, top.x1 - top.x0, sp):
+            top.y += st_size * 1.35
+            _draw_words(top.page, top.x0, top.y, words, st.body_font, st_size, sp)
+        top.y += st_size * 0.8
+        top.expected.append({"type": "p", "text": stand})
+        paras_l = [("h2", "Clear the counters"),
+                   ("p", "Keep only the things you use every day on the counter. Everything else goes "
+                         "into a cupboard close to where it is used, so putting it away takes seconds.")]
+        paras_r = [("h2", "Plan the week"),
+                   ("p", "Choose three dinners on Sunday and write them on the board. Shopping becomes "
+                         "one short trip and nobody has to decide at six in the evening.")]
+        if two_columns:
+            gutter = 20
+            mid = (W - 2 * MARGIN - gutter) / 2
+            flows = [(flow(MARGIN, MARGIN + mid, top.y), paras_l),
+                     (flow(MARGIN + mid + gutter, W - MARGIN, top.y), paras_r)]
+        else:
+            flows = [(flow(MARGIN, W - MARGIN, top.y), paras_l + paras_r)]
+        for f, blocks in flows:
+            for kind, text in blocks:
+                f.heading(2, text) if kind == "h2" else f.para(text)
+    return [p]
+
+
 DOCS = {
     "recipe": (_recipe_pages, Style()),
     "recipe_mixed": (_recipe_pages, Style(bullet="mixed", body_font="helv", head_font="hebo",
@@ -287,6 +328,9 @@ DOCS = {
     "columns": (_columns_page, Style(justify=True)),
     "spanish": (_spanish_page, Style(bullet="•")),
     "narrow_gutter": (lambda: _columns_page(gutter=13.0, title="Garden Notes"), Style(justify=True)),
+    "magazine": (_magazine_page, Style(justify=True)),
+    "magazine_single": (lambda: _magazine_page(title_size=24.0, two_columns=False,
+                                               title="A Calm Start to the Morning"), Style()),
 }
 
 VARIANTS = {
@@ -612,3 +656,115 @@ def test_scan_spanish_e_and_o_stay_words(tmp_path, real_ocr):
     assert any(p.startswith("e Isabel se encarga") for p in paras), paras
     items = [b for b in blocks if b["type"] == "li"]
     assert len(items) == 3
+
+
+# --------------------------------------------------------------------------- mixed documents, missed text
+
+def _heading_lines(sizes, page, bold=False):
+    lines, y = [], 80.0
+    for k, s in enumerate(sizes):
+        ln = _ocr_line(["Section", f"{'ABCDEFG'[k]}{page}"], 64, y, size=s, page=page)
+        if bold:
+            ln = Line(spans=tuple(Span(text=sp.text, bbox=sp.bbox, size=sp.size, font="Helvetica-Bold", bold=True)
+                                  for sp in ln.spans), bbox=ln.bbox, page_index=page)
+        lines.append(ln)
+        y += s + 10
+        for t in BODY:
+            lines.append(_ocr_line(t.split(), 64, y, page=page))
+            y += 15
+        y += 12
+    return lines
+
+
+def _levels(pages):
+    doc = Document(pages=tuple(Page(index=i, width=W, height=H, lines=tuple(lines), text_source=src)
+                               for i, (lines, src) in enumerate(pages)))
+    blocks = structure.build_blocks(layout.reading_order(doc), doc)
+    return [(b.page_index, b.level) for b in blocks if b.kind == BlockKind.HEADING]
+
+
+def test_heading_levels_merge_across_text_layer_and_ocr_pages():
+    # Same two heading styles: bold 18/14 pt in the text layer, measured 17/15 pt (no
+    # weight) on the scan.
+    text_page = (_heading_lines([18.0, 14.0, 14.0], 0, bold=True), "pdf")
+    scan_page = (_heading_lines([17.0, 15.0, 15.0], 1), "ocr")
+    assert _levels([text_page, scan_page]) == [(0, 1), (0, 2), (0, 2), (1, 1), (1, 2), (1, 2)]
+
+
+def test_heading_levels_of_text_layer_documents_are_unchanged():
+    # Without OCR pages sizes are exact: 18/17 and 15/14 stay distinct styles, bold counts.
+    pages = [(_heading_lines([18.0, 14.0, 14.0], 0, bold=True), "pdf"), (_heading_lines([17.0, 15.0, 15.0], 1), "pdf")]
+    assert _levels(pages) == [(0, 1), (0, 4), (0, 4), (1, 2), (1, 3), (1, 3)]
+
+
+def test_uncovered_text_regions_are_found(tmp_path):
+    src = fitz.open()
+    page = src.new_page(width=W, height=H)
+    _put(page, 60, 110, "Bringing Order to the Kitchen", "hebo", 26)
+    for i, t in enumerate(BODY):
+        _put(page, 60, 160 + i * 15, t[:60], "tiro", 11)
+    raw = page.get_text("rawdict", flags=extract._TEXT_FLAGS)
+    png = page.get_pixmap(dpi=200).tobytes("png")
+    src.close()
+    doc = fitz.open()
+    scan = doc.new_page(width=W, height=H)
+    scan.insert_image(fitz.Rect(0, 0, W, H), stream=png)
+    scan.draw_line((60, 300), (500, 300), width=0.6)              # a rule: not text
+    for x, y in ((100, 400), (300, 520), (450, 650)):               # dust
+        scan.draw_circle((x, y), 0.4, fill=(0, 0, 0))
+    scan.draw_rect(fitz.Rect(100, 600, 300, 760), fill=(0.2, 0.2, 0.2))   # a photo: not text
+    doc = fitz.open("pdf", doc.tobytes())
+    raster = extract._OcrRaster.of(doc[0], 300)
+    # Page OCR that missed the title: drop the line holding it
+    raw["blocks"] = [b for b in raw["blocks"] if not any(
+        "Kitchen" in "".join(c["c"] for sp in ln["spans"] for c in sp["chars"]) for ln in b.get("lines", []))]
+    regions = extract._uncovered_regions(raw, raster, doc[0].rect)
+    assert len(regions) == 1, regions
+    r = regions[0]
+    assert r.y0 < 95 and r.y1 > 112 and r.x0 < 62 and r.x1 > 380
+    # With every line covered there is nothing to recover.
+    full = fitz.open()
+    p2 = full.new_page(width=W, height=H)
+    _put(p2, 60, 110, "Bringing Order to the Kitchen", "hebo", 26)
+    raw_full = p2.get_text("rawdict", flags=extract._TEXT_FLAGS)
+    assert extract._uncovered_regions(raw_full, extract._OcrRaster.of(p2, 300), p2.rect) == []
+
+
+@requires_tesseract
+@pytest.mark.parametrize("doc,variant", [("magazine", "clean"), ("magazine", "skewed"),
+                                         ("magazine_single", "skewed"), ("magazine_single", "tight")])
+def test_scan_display_title_is_recovered(tmp_path, real_ocr, doc, variant):
+    synth = build(doc, variant)
+    data, blocks = run_scan(synth, tmp_path)
+    heads = [(b["type"], b["text"]) for b in blocks if b["type"].startswith("h")]
+    assert heads[0] == ("h1", synth.expected[0]["text"]), heads
+    assert [h for h, _ in heads[1:]] == ["h2", "h2"], heads
+    m = scoring.score_document(synth.expected, blocks)
+    assert m["headings"]["f1"] == 1.0 and m["order"]["score"] >= 0.95
+
+
+@requires_tesseract
+def test_mixed_text_layer_and_scan_share_heading_levels(tmp_path, real_ocr):
+    style = Style()
+    pdf = fitz.open()
+    expected: list = []
+    for k, scanned in enumerate((False, True)):
+        src = fitz.open()
+        page = src.new_page(width=W, height=H)
+        f = _Flow(page, style, MARGIN, W - MARGIN, MARGIN, expected)
+        f.heading(2, ("Keeping the pantry tidy", "Planning the meals")[k])
+        f.para(BODY[0] + " " + BODY[1])
+        f.heading(3, ("Labels and jars", "Shopping lists")[k])
+        f.para("A short list on the fridge saves arguments and keeps the week calm for everyone.")
+        if scanned:
+            pdf.new_page(width=W, height=H).insert_image(fitz.Rect(0, 0, W, H), stream=_scan(page, dpi=300))
+        else:
+            pdf.insert_pdf(src)
+        src.close()
+    path = tmp_path / "mixed.pdf"
+    pdf.save(str(path))
+    from codex_engine import pipeline
+    out = pipeline.run(path)
+    data = out.manifest.model_dump(mode="json") if hasattr(out.manifest, "model_dump") else out.manifest
+    heads = [(b["type"], b["content"]) for b in data["blocks"] if b["type"].startswith("h")]
+    assert [h for h, _ in heads] == ["h1", "h2", "h1", "h2"], heads

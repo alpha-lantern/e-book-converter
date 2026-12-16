@@ -58,8 +58,9 @@ bold before regular, then caps before mixed case, and mapped densely to 1..6.
 OCR pages (``Page.text_source == "ocr"``; sizes are measured from the scan): a large-type
 run must not start lowercase, and when it follows a line of the same flow tightly, that
 line must end a sentence and must not be a list item the run would continue at its text
-position (a wrapped step is not a heading). OCR heading sizes cluster with a relative
-tolerance (10%) instead of 0.75 pt.
+position (a wrapped step is not a heading). In a document with any OCR page, heading
+sizes cluster with a relative tolerance (10%) instead of 0.75 pt, across text-layer and
+OCR pages alike, and bold is left out of the style (OCR can't see it).
 
 Hyphenation (line-final hyphen joined with the next line)
 ---------------------------------------------------------
@@ -965,26 +966,29 @@ def _segment(seq: list, st: _Stats) -> list[_B]:
     return [b for b in blocks if b.image is not None or b.text]
 
 
-def _assign_levels(blocks: list[_B]) -> None:
+def _assign_levels(blocks: list[_B], any_ocr: bool = False) -> None:
+    """Heading levels from heading styles. ``any_ocr``: the document has OCR'd pages, whose
+    sizes are measured from the scan (a few percent off, also against the text-layer
+    pages of the same document) and whose weight is unknown: sizes cluster with a
+    relative tolerance and bold is not part of the style."""
     heads = [b for b in blocks if b.kind == BlockKind.HEADING]
     if not heads:
         return
     sizes = sorted({round(b.first.size * 2) / 2 for b in heads}, reverse=True)
-    ocr_sizes = {round(b.first.size * 2) / 2 for b in heads if b.first.ocr}
     clusters: dict[float, int] = {}
     c = 0
     for k, s in enumerate(sizes):
-        # OCR'd sizes are measured from the scan: one heading style may come out a few
-        # percent apart, so they cluster with a relative tolerance.
-        tol = max(0.75, _OCR_LEVEL_TOL * s) if s in ocr_sizes and sizes[k - 1] in ocr_sizes else 0.75
+        tol = max(0.75, _OCR_LEVEL_TOL * s) if any_ocr else 0.75
         if k and sizes[k - 1] - s > tol:
             c += 1
         clusters[s] = c
-    keys = sorted({(clusters[round(b.first.size * 2) / 2], not b.first.bold, not _is_caps(b.text)) for b in heads})
-    rank = {k: i + 1 for i, k in enumerate(keys)}
+
+    def key(b: _B) -> tuple:
+        bold = False if any_ocr else b.first.bold
+        return (clusters[round(b.first.size * 2) / 2], not bold, not _is_caps(b.text))
+    rank = {k: i + 1 for i, k in enumerate(sorted({key(b) for b in heads}))}
     for b in heads:
-        k = (clusters[round(b.first.size * 2) / 2], not b.first.bold, not _is_caps(b.text))
-        b.level = min(6, rank[k])
+        b.level = min(6, rank[key(b)])
 
 
 def _assign_lists(blocks: list[_B], st: _Stats) -> None:
@@ -1094,7 +1098,7 @@ def build_blocks(items: list[ReadingItem], doc: Document) -> list[StructBlock]:
     _mark_lists(seq, st)
     blocks = _segment(seq, st)
     blocks = _assign_captions(blocks, st)
-    _assign_levels(blocks)
+    _assign_levels(blocks, bool(ocr_pages))
     _assign_lists(blocks, st)
 
     out: list[StructBlock] = []
