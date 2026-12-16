@@ -31,7 +31,7 @@ The document-level metadata container.
 | `base_size` | `float` | Reference (body) font size used for heuristic scoring. |
 | `chapters` | `List[CodexChapter]` | Table of contents entries (`title`, `page`), detected from heading blocks. |
 | `seo` | `CodexSEO` | Nested SEO optimization fields. |
-| `warnings` | `List[str]` | Problems found while parsing, as `"code: message"` strings (for example `no_text_layer: ...` for scanned pages, `image_skipped: ...`). Omitted when empty. |
+| `warnings` | `List[str]` | Problems found while parsing, as `"code: message"` strings (for example `no_text_layer: ...` for pages left without text, `ocr_used: ...`, `image_skipped: ...`; OCR codes are listed in section 3). Omitted when empty. |
 
 ### `CodexSEO`
 Crawler-specific metadata.
@@ -88,7 +88,30 @@ A specialized model for CSS-like attributes to minimize memory footprint.
 
 ## 3. Data Extraction Pipeline
 
-The default parser is the staged **v2 pipeline** in `engine/codex_engine/pipeline/`: extract → furniture → layout → structure → [optional AI enhancer] → assemble. The intermediate data contract between the stages is defined in `engine/codex_engine/pipeline/ir.py`; the mapping to the manifest is described in `pipeline/assemble.py`. Pages without a text layer (scanned PDFs) are detected and reported in `meta.warnings` (`no_text_layer`); OCR is not supported yet.
+The default parser is the staged **v2 pipeline** in `engine/codex_engine/pipeline/`: extract → furniture → layout → structure → [optional AI enhancer] → assemble. The intermediate data contract between the stages is defined in `engine/codex_engine/pipeline/ir.py`; the mapping to the manifest is described in `pipeline/assemble.py`. Pages without a usable text layer (scanned PDFs, text converted to vector outlines) are read with OCR when Tesseract is installed (`CODEX_OCR=auto`, the default; settings are documented in the OCR section of `pipeline/extract.py` and in the README).
+
+Each IR page records where its text came from in `Page.text_source`:
+
+| Value | Meaning |
+| --- | --- |
+| `pdf` | The PDF's own text layer. Always used when it is usable; such pages are never OCR'd. |
+| `ocr` | The page had no usable text layer and OCR recovered text. Spans have no font, bold, italic or color information; sizes are estimated from glyph boxes. The scan image of such a page is not emitted as an image block. |
+| `none` | No text: OCR was off, unavailable, skipped by a limit, failed, or found nothing. |
+
+Text-source warnings (`code: message`):
+
+| Code | When |
+| --- | --- |
+| `no_text_layer` | Pages left without text (scanned or outlined, OCR did not recover them). |
+| `ocr_unavailable` | Textless pages were found but Tesseract or its language data is not installed. |
+| `ocr_language_missing` | Some requested OCR languages have no installed data; the others were used. |
+| `ocr_used` | Pages whose text comes from OCR. |
+| `ocr_low_confidence` | OCR'd pages where most words look misread (heuristic). |
+| `ocr_no_text` | OCR ran but found no text. |
+| `ocr_failed` | OCR raised an error on these pages. |
+| `ocr_skipped` | Pages not OCR'd because of the page or time limit. |
+
+The hosted sync marks a book failed (with a message for the user) when the manifest has a `no_text_layer` warning and no text blocks at all.
 
 ### Legacy v1 parser: streaming extraction
 The legacy v1 parser (`--pipeline v1`) uses a **generator-based extraction layer** (`extractor.py`).
