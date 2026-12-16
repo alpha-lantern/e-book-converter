@@ -1,0 +1,70 @@
+{
+  "format_version": 1,
+  "set": "holdout_ocr",
+  "documents": [
+    {
+      "id": "hoc01_clean_prose",
+      "kind": "synthetic",
+      "pdf": "pdfs/hoc01_clean_prose.pdf",
+      "expected": "expected/hoc01_clean_prose.json",
+      "status": "labelled",
+      "description": "Clean 300 DPI greyscale scan (A5) of English prose with one h1, two h2 and five paragraphs. No text layer."
+    },
+    {
+      "id": "hoc02_spanish_noise",
+      "kind": "synthetic",
+      "pdf": "pdfs/hoc02_spanish_noise.pdf",
+      "expected": "expected/hoc02_spanish_noise.json",
+      "status": "labelled",
+      "description": "Spanish prose (Times) scanned at 200 DPI with light seeded noise: accents, ñ, ¿¡, words hyphenated across line ends, h1/h2."
+    },
+    {
+      "id": "hoc03_rotated_lists",
+      "kind": "synthetic",
+      "pdf": "pdfs/hoc03_rotated_lists.pdf",
+      "expected": "expected/hoc03_rotated_lists.json",
+      "status": "labelled",
+      "description": "Scan rotated about 1 degree (200 DPI, light noise) with a bulleted list and a numbered list, including wrapped items."
+    },
+    {
+      "id": "hoc04_two_column",
+      "kind": "synthetic",
+      "pdf": "pdfs/hoc04_two_column.pdf",
+      "expected": "expected/hoc04_two_column.json",
+      "status": "labelled",
+      "description": "Two-column scanned article (A4, 200 DPI, slight blur, light noise) under a full-width title and italic standfirst."
+    },
+    {
+      "id": "hoc05_recipe",
+      "kind": "synthetic",
+      "pdf": "pdfs/hoc05_recipe.pdf",
+      "expected": "expected/hoc05_recipe.json",
+      "status": "labelled",
+      "description": "Recipe page scanned at 200 DPI with mild blur and JPEG compression: title, intro, ingredient bullets, numbered steps and a bold run-in tip."
+    },
+    {
+      "id": "hoc06_low_quality",
+      "kind": "synthetic",
+      "pdf": "pdfs/hoc06_low_quality.pdf",
+      "expected": "expected/hoc06_low_quality.json",
+      "status": "labelled",
+      "description": "Low-quality scan (Letter, 150 DPI) on grey paper with blur, noise and heavy JPEG artifacts; 12pt Times body text stays legible."
+    },
+    {
+      "id": "hoc07_mixed_layer",
+      "kind": "synthetic",
+      "pdf": "pdfs/hoc07_mixed_layer.pdf",
+      "expected": "expected/hoc07_mixed_layer.json",
+      "status": "labelled",
+      "description": "Two pages: page 1 has a real text layer, page 2 is a 200 DPI image-only scan. A paragraph crosses from the text page to the scanned page."
+    },
+    {
+      "id": "hoc08_outlined_text",
+      "kind": "synthetic",
+      "pdf": "pdfs/hoc08_outlined_text.pdf",
+      "expected": "expected/hoc08_outlined_text.json",
+      "status": "labelled",
+      "description": "Vector page where every glyph is a filled path (text converted to outlines): no text layer and no raster image."
+    }
+  ]
+}

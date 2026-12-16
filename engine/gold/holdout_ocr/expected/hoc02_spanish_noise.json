@@ -1,0 +1,59 @@
+{
+  "format_version": 1,
+  "id": "hoc02_spanish_noise",
+  "pdf": "pdfs/hoc02_spanish_noise.pdf",
+  "source": "synthetic OCR holdout (engine/gold/holdout_ocr/generate.py)",
+  "description": "Spanish prose (Times) scanned at 200 DPI with light seeded noise: accents, ñ, ¿¡, words hyphenated across line ends, h1/h2.",
+  "notes": "Image-only page. Line-final hyphens are soft and must be joined (see 'hyphenated_breaks'). Accents, ñ and the opening marks ¿ ¡ must be recognised exactly; normalization does not fold accents.",
+  "pages": 1,
+  "ocr_pages": [
+    1
+  ],
+  "page_modes": [
+    {
+      "scan": {
+        "dpi": 200,
+        "jpeg_quality": 80,
+        "noise": 28
+      }
+    }
+  ],
+  "blocks": [
+    {
+      "type": "h1",
+      "text": "El rincón de las facturas"
+    },
+    {
+      "type": "p",
+      "text": "¿Dónde guardamos el recibo de la luz? La pregunta aparece cada trimestre y casi nunca tiene una respuesta rápida. Una carpeta única, colocada siempre en el mismo estante, evita búsquedas interminables y discusiones innecesarias."
+    },
+    {
+      "type": "h2",
+      "text": "Un sistema pequeño"
+    },
+    {
+      "type": "p",
+      "text": "Basta con tres separadores: pendientes, pagadas y garantías. Las facturas pendientes se revisan cada domingo; las pagadas se archivan al terminar el mes, y las garantías se conservan mientras el electrodoméstico siga funcionando."
+    },
+    {
+      "type": "p",
+      "text": "¡Qué alivio da encontrar el contrato del alquiler en menos de un minuto! Los documentos importantes, como las escrituras o los certificados del niño, merecen además una copia digital guardada fuera de casa."
+    },
+    {
+      "type": "h2",
+      "text": "Señales de que hay que ordenar"
+    },
+    {
+      "type": "p",
+      "text": "Si la carpeta ya no cierra, o si aparecen sobres sin abrir encima de la nevera, ha llegado el momento de dedicar media hora a la limpieza. Lo que caducó hace años puede ir directamente al contenedor de papel, después de romper los datos personales."
+    }
+  ],
+  "hyphenated_breaks": [
+    "tri-mestre",
+    "colo-cada",
+    "dis-cusiones",
+    "factu-ras",
+    "ter-minar",
+    "minu-to!"
+  ]
+}

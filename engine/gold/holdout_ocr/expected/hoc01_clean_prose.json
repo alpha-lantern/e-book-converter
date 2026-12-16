@@ -1,0 +1,54 @@
+{
+  "format_version": 1,
+  "id": "hoc01_clean_prose",
+  "pdf": "pdfs/hoc01_clean_prose.pdf",
+  "source": "synthetic OCR holdout (engine/gold/holdout_ocr/generate.py)",
+  "description": "Clean 300 DPI greyscale scan (A5) of English prose with one h1, two h2 and five paragraphs. No text layer.",
+  "notes": "The whole page is a JPEG image with no text layer; every word must come from OCR. Headings are bold Helvetica (20/14pt) over 10.5pt body text.",
+  "pages": 1,
+  "ocr_pages": [
+    1
+  ],
+  "page_modes": [
+    {
+      "scan": {
+        "dpi": 300,
+        "jpeg_quality": 80
+      }
+    }
+  ],
+  "blocks": [
+    {
+      "type": "h1",
+      "text": "The Hallway Drawer"
+    },
+    {
+      "type": "p",
+      "text": "Every home has one drawer that collects whatever has no other place: spare keys, takeaway menus, a tape measure, two batteries of uncertain charge and a warranty card for a toaster that was replaced years ago."
+    },
+    {
+      "type": "p",
+      "text": "Nobody decides to create this drawer. It grows by small acts of convenience, one object at a time, until opening it becomes a minor expedition."
+    },
+    {
+      "type": "h2",
+      "text": "Sorting in Ten Minutes"
+    },
+    {
+      "type": "p",
+      "text": "Empty the drawer onto a towel and make three piles: things that belong elsewhere, things that can go, and things that genuinely live here. Most objects fall into the first pile, and returning them takes less time than expected."
+    },
+    {
+      "type": "p",
+      "text": "Label the keys before they go back in. A key without a label is a small mystery that costs a few minutes every time someone needs it."
+    },
+    {
+      "type": "h2",
+      "text": "Keeping It Useful"
+    },
+    {
+      "type": "p",
+      "text": "A shallow tray with four compartments is enough. Once each compartment has a purpose, the drawer stops attracting clutter and starts saving time on busy mornings."
+    }
+  ]
+}

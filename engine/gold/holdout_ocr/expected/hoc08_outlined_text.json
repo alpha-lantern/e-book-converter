@@ -1,0 +1,41 @@
+{
+  "format_version": 1,
+  "id": "hoc08_outlined_text",
+  "pdf": "pdfs/hoc08_outlined_text.pdf",
+  "source": "synthetic OCR holdout (engine/gold/holdout_ocr/generate.py)",
+  "description": "Vector page where every glyph is a filled path (text converted to outlines): no text layer and no raster image.",
+  "notes": "The page has no text layer and no image; it must be rendered and OCRed. Headings are bold Helvetica (20/13.5pt) over 10.5pt body text.",
+  "pages": 1,
+  "ocr_pages": [
+    1
+  ],
+  "page_modes": [
+    "outline"
+  ],
+  "blocks": [
+    {
+      "type": "h1",
+      "text": "Winter Checklist"
+    },
+    {
+      "type": "p",
+      "text": "This page was exported with its fonts converted to outlines, a common setting in design tools. It looks like text but contains only drawn shapes."
+    },
+    {
+      "type": "h2",
+      "text": "Outside"
+    },
+    {
+      "type": "p",
+      "text": "Clear the gutters after the last leaves have fallen, and check that the outside tap is drained and covered before the first frost."
+    },
+    {
+      "type": "h2",
+      "text": "Inside"
+    },
+    {
+      "type": "p",
+      "text": "Bleed the radiators, test the smoke alarms and find the torch before the evenings get dark. A spare set of fuses in the kitchen drawer saves a cold search during a power cut."
+    }
+  ]
+}

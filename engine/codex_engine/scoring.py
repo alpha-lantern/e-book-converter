@@ -5,7 +5,7 @@ Compares parser output (or any other producer of ordered ``{"type", "text"}`` bl
 e.g. a future AI enhancer pass) against hand-specified ground truth in ``engine/gold``.
 See ``engine/gold/README.md`` for the ground-truth format and metric definitions.
 
-Run:  ./dev score [--json] [--doc ID ...] [--no-private] [--set {gold,holdout}]
+Run:  ./dev score [--json] [--doc ID ...] [--no-private] [--set {gold,holdout,holdout_ocr}]
                   [--pipeline {v1,v2}] [--enhance {none,simulated,anthropic,gemini}]
   or  PYTHONPATH=engine python -m codex_engine.scoring [--json]
 """
@@ -27,9 +27,11 @@ GOLD_DIR = Path(__file__).resolve().parent.parent / "gold"
 # committed); see engine/gold/private/README.md.
 PRIVATE_DIR = "private"
 # Document sets. "gold" is the gold set itself; "holdout" is a harder set in <gold>/holdout/
-# that parser authors do not tune against (scored by the orchestrator at phase end).
-SETS = ("gold", "holdout")
+# that parser authors do not tune against (scored by the orchestrator at phase end);
+# "holdout_ocr" (<gold>/holdout_ocr/) is the blind OCR set of image-only and outlined pages.
+SETS = ("gold", "holdout", "holdout_ocr")
 HOLDOUT_SUBDIR = "holdout"
+SET_SUBDIRS = {"holdout": HOLDOUT_SUBDIR, "holdout_ocr": "holdout_ocr"}
 
 HEADING_TYPES = ("h1", "h2", "h3", "h4", "h5", "h6")
 LIST_TYPES = ("li",)
@@ -419,15 +421,15 @@ def aggregate(results: list[dict]) -> dict:
 
 
 def set_dir(gold_dir: Path = GOLD_DIR, doc_set: str = "gold") -> Path:
-    """Directory holding ``index.json`` for ``doc_set`` (the holdout set lives in a subfolder)."""
+    """Directory holding ``index.json`` for ``doc_set`` (holdout sets live in subfolders)."""
     if doc_set not in SETS:
         raise ValueError(f"unknown document set {doc_set!r}; expected one of {SETS}")
-    return gold_dir / HOLDOUT_SUBDIR if doc_set == "holdout" else gold_dir
+    return gold_dir / SET_SUBDIRS[doc_set] if doc_set in SET_SUBDIRS else gold_dir
 
 
 def run(gold_dir: Path = GOLD_DIR, doc_ids: Optional[list[str]] = None, converter=None,
         include_private: bool = True, doc_set: str = "gold") -> dict:
-    """Score the gold set, or the holdout set with ``doc_set="holdout"``.
+    """Score the gold set, or a holdout set with ``doc_set="holdout"`` / ``"holdout_ocr"``.
 
     ``aggregate`` covers committed documents only, so the recorded baseline does not depend on
     which private files happen to be on this machine. When private documents with expectations
@@ -514,7 +516,8 @@ def main(argv: Optional[list[str]] = None) -> int:
                          "to the Claude / Gemini API (private/ docs too, unless --no-private) and need "
                          "an API key; 'gemini' on the free tier requires --no-private (default: none)")
     ap.add_argument("--set", dest="doc_set", choices=SETS, default="gold",
-                    help="document set: gold (default) or holdout (<gold-dir>/holdout; no private docs)")
+                    help="document set: gold (default), holdout (<gold-dir>/holdout) or holdout_ocr "
+                         "(<gold-dir>/holdout_ocr); holdout sets never include private docs")
     args = ap.parse_args(argv)
     converter = None
     if args.pipeline:
