@@ -6,7 +6,7 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
 
-SELECT plan(20);
+SELECT plan(21);
 
 -- ---------------------------------------------------------------------------
 -- Fixtures (as postgres)
@@ -129,6 +129,18 @@ SELECT ok(EXISTS (SELECT 1 FROM pg_policies
                      AND policyname = 'Owners can delete their book images'
                      AND cmd = 'DELETE' AND roles = '{authenticated}'),
           'owner DELETE policy exists for authenticated only');
+
+-- Storage's protect_objects_delete trigger refuses plain SQL deletes; the
+-- Storage API sets storage.allow_delete_query = 'true' for its own deletes
+-- and RLS then decides. The tests below do the same to mirror the API path.
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims',
+                  '{"sub":"11111111-1111-4111-8111-111111111111","role":"authenticated"}', true);
+SELECT throws_ok($$ DELETE FROM storage.objects WHERE bucket_id = 'book_images' $$,
+                 '42501', 'Direct deletion from storage tables is not allowed. Use the Storage API instead.',
+                 'plain SQL deletes are refused (the editor must use the Storage API)');
+RESET ROLE;
+SELECT set_config('storage.allow_delete_query', 'true', true);
 
 -- anon: deletes nothing (no policy; may also lack the privilege).
 SET LOCAL ROLE anon;
