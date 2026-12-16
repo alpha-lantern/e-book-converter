@@ -4,6 +4,7 @@
 import {
   classifyRequestParseError,
   corsHeaders,
+  enhancerConsentFromBook,
   isAuthorizedDispatch,
   isOriginAllowed,
   isUuid,
@@ -161,4 +162,13 @@ Deno.test("classifyRequestParseError maps request_parse SQLSTATEs", () => {
   assertEquals(classifyRequestParseError("XX000"), "error");
   assertEquals(classifyRequestParseError(undefined), "error");
   assertEquals(classifyRequestParseError(null), "error");
+});
+
+Deno.test("enhancerConsentFromBook is true only for a boolean true", () => {
+  assertEquals(enhancerConsentFromBook({ enhancer_consent: true }), true);
+  for (const value of [false, null, undefined, "true", 1, {}, []]) {
+    assertEquals(enhancerConsentFromBook({ enhancer_consent: value }), false);
+  }
+  assertEquals(enhancerConsentFromBook(null), false);
+  assertEquals(enhancerConsentFromBook(undefined), false);
 });

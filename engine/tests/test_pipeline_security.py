@@ -118,7 +118,7 @@ def test_workflow_validation_never_interpolates_payload_in_run():
         stripped = line.strip()
         if "client_payload" in stripped and not stripped.startswith("#"):
             # Only allowed in env: mappings (KEY: ${{ ... }}) and the concurrency group.
-            assert stripped.startswith(("BOOK_ID:", "STORAGE_PATH:", "group:")), line
+            assert stripped.startswith(("BOOK_ID:", "STORAGE_PATH:", "ENHANCER_CONSENT:", "group:")), line
     assert "SUPABASE_ACCESS_TOKEN" not in text
 
 
@@ -279,17 +279,21 @@ def test_sync_manifest_happy_path(tmp_path, monkeypatch, supabase_env):
     def handler(request):
         seen.append((request.method, request.url.path, dict(request.url.params)))
         if request.method == "PATCH":
-            assert json.loads(request.content)["status"] == "completed"
-            return httpx.Response(200, json=[{"id": BOOK}])
+            assert json.loads(request.content) == {"status_detail": sync_manifest.STAGE_TEXTS["saving"]}
+            return httpx.Response(204)
+        if request.method == "GET":
+            return httpx.Response(200, json=[])
         body = json.loads(request.content)
-        assert body["book_id"] == BOOK
-        return httpx.Response(201)
+        assert body["p_book_id"] == BOOK and body["p_version"] == 1
+        return httpx.Response(200, json=[{"version": 1, "revision": 1}])
 
     _patch_client(monkeypatch, handler)
-    sync_manifest.sync_manifest(BOOK, _write_manifest(tmp_path, _valid_manifest()))
+    assert sync_manifest.sync_manifest(BOOK, _write_manifest(tmp_path, _valid_manifest())) == "completed"
     assert seen == [
-        ("POST", "/rest/v1/codex_manifests", {"on_conflict": "book_id"}),
-        ("PATCH", "/rest/v1/books", {"id": f"eq.{BOOK}"}),
+        ("PATCH", "/rest/v1/books", {"id": f"eq.{BOOK}", "status": "eq.processing"}),
+        ("GET", "/rest/v1/manifest_versions",
+         {"book_id": f"eq.{BOOK}", "select": "version", "order": "version.desc", "limit": "1"}),
+        ("POST", "/rest/v1/rpc/record_parse_version", {}),
     ]
 
 
@@ -320,6 +324,8 @@ def test_sync_manifest_upstream_error_fails_closed(tmp_path, monkeypatch, supaba
     def handler(request):
         if request.method == "POST":
             return httpx.Response(500, text="internal details secret-test-key")
+        if request.method == "GET":
+            return httpx.Response(200, json=[])
         return httpx.Response(200, json=[{"id": BOOK}])
 
     _patch_client(monkeypatch, handler)
@@ -331,9 +337,10 @@ def test_sync_manifest_upstream_error_fails_closed(tmp_path, monkeypatch, supaba
 
 
 def test_sync_manifest_missing_book_row_fails(tmp_path, monkeypatch, supabase_env):
+    # record_parse_version raises not_found (PostgREST: HTTP 400) for an unknown book.
     def handler(request):
         if request.method == "POST":
-            return httpx.Response(201)
+            return httpx.Response(400, json={"code": "P0001", "message": "not_found"})
         return httpx.Response(200, json=[])
 
     _patch_client(monkeypatch, handler)

@@ -81,7 +81,7 @@ def storage_path_owner(value: str) -> str:
 # extension, so a name can never escape the book's assets/ folder.
 ASSET_NAME_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9_-]{0,63}\.webp\Z")
 ASSET_SRC_PREFIX = "assets/"
-ASSETS_BUCKET = "book_assets"
+ASSETS_BUCKET = "book_assets"  # Phase 1 public bucket (backfill source; Phase 3 publishing)
 
 
 def validate_owner_id(value: object) -> str:
@@ -109,3 +109,31 @@ def asset_object_path(owner_id: str, book_id: str, name: str) -> str:
     """Object path inside the book_assets bucket: "<owner>/<book>/assets/<name>"."""
     return (f"{validate_owner_id(owner_id)}/{validate_book_id(book_id)}/"
             f"{ASSET_SRC_PREFIX}{validate_asset_name(name)}")
+
+
+# --------------------------------------------------------------------------- private book images
+# Phase 2: parse output images live in the private `book_images` bucket under
+# "<owner>/<book>/<asset_prefix>/<name>", where asset_prefix is "p<version>"
+# (supabase/migrations/20261216000000_manifest_versions.sql). Manifests keep
+# the relative "assets/<name>" src; the editor resolves it with signed URLs.
+IMAGES_BUCKET = "book_images"
+ASSET_PREFIX_RE = re.compile(r"\Ap[1-9][0-9]{0,8}\Z")
+
+
+def asset_prefix_for_version(version: object) -> str:
+    """"p<version>" for a positive manifest version number, else raise."""
+    if not isinstance(version, int) or isinstance(version, bool) or not 0 < version < 10**9:
+        raise ValidationError("manifest version must be a positive integer")
+    return f"p{version}"
+
+
+def validate_asset_prefix(value: object) -> str:
+    if not isinstance(value, str) or not ASSET_PREFIX_RE.match(value):
+        raise ValidationError("asset prefix does not match the expected pattern")
+    return value
+
+
+def image_object_path(owner_id: str, book_id: str, asset_prefix: str, name: str) -> str:
+    """Object path inside the book_images bucket: "<owner>/<book>/<prefix>/<name>"."""
+    return (f"{validate_owner_id(owner_id)}/{validate_book_id(book_id)}/"
+            f"{validate_asset_prefix(asset_prefix)}/{validate_asset_name(name)}")

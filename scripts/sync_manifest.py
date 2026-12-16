@@ -1,18 +1,24 @@
 """
-Syncs a locally generated Codex JSON manifest to the Supabase database.
+Syncs a locally generated Codex JSON manifest to the Supabase database as a new
+`parse` manifest version, and reports pipeline progress.
 
 Usage:
     python scripts/sync_manifest.py <book_id> <manifest_path>
     python scripts/sync_manifest.py --mark-failed <book_id>
+    python scripts/sync_manifest.py --stage <book_id> <downloading|converting|saving>
 
-Image assets: every image block's src must be "assets/<name>.webp" relative to
-the manifest; the files are read from "<manifest dir>/assets/<name>.webp",
-uploaded to the public `book_assets` bucket under
-"<owner_id>/<book_id>/assets/<name>.webp" (owner_id read from the books row with
-the service role, never from client input), and each src is rewritten to the
-file's absolute public URL before the manifest is stored, so a stored manifest
-is self-sufficient. Uploads happen before the manifest upsert, so a stored
-manifest never references a missing file.
+Versions (supabase/migrations/20261216000000_manifest_versions.sql): every parse
+becomes a new version N of the book. Image files go to the private
+`book_images` bucket under "<owner_id>/<book_id>/pN/<name>.webp" (owner_id read
+from the books row with the service role, never from client input). Image srcs
+stay manifest-relative ("assets/<name>.webp"). Uploads happen first; then the
+service-role RPC record_parse_version() atomically inserts the version, makes
+it current, refreshes codex_manifests and marks the book completed. If another
+writer took version N meanwhile (version_conflict), the images are uploaded
+again under the next number and the commit is retried.
+
+Progress: --stage writes a fixed, user-facing books.status_detail text (only
+while the book is still processing). It is best effort and never fails the run.
 
 Scanned PDFs: the parser OCRs pages without a text layer when Tesseract is
 available; pages it recovers lose their `no_text_layer` warning and become normal
@@ -45,10 +51,11 @@ import httpx
 from pydantic import ValidationError as PydanticValidationError
 
 from pipeline_security import (
-    ASSETS_BUCKET,
+    IMAGES_BUCKET,
     ValidationError,
     asset_name_from_src,
-    asset_object_path,
+    asset_prefix_for_version,
+    image_object_path,
     validate_book_id,
     validate_owner_id,
 )
@@ -57,8 +64,8 @@ PARSER_VERSION = "0.1.0"
 MAX_MANIFEST_BYTES = 50 * 1024 * 1024  # 50 MiB
 GENERIC_FAILURE_LOG = "Parsing pipeline failed while saving the manifest."
 
-# Asset limits. Per file matches the book_assets bucket limit (10 MiB, see
-# supabase/migrations/20261215000000_security_hardening.sql).
+# Asset limits. Per file matches the book_images bucket limit (10 MiB, see
+# supabase/migrations/20261216000000_manifest_versions.sql).
 MAX_ASSET_BYTES = 10 * 1024 * 1024
 MAX_BOOK_ASSET_BYTES = 200 * 1024 * 1024
 MAX_ASSET_COUNT = 1000
@@ -77,9 +84,25 @@ SCANNED_OCR_FAILED_ERROR_LOG = (
 )
 TEXT_BLOCK_TYPES = frozenset({"h1", "h2", "h3", "h4", "h5", "h6", "p", "li", "caption"})
 
+# Version allocation retries (another parse or an editor save took the number).
+MAX_VERSION_ATTEMPTS = 3
+
+# books.status_detail texts. Fixed strings only: the workflow passes a stage key,
+# never free text. OCR runs inside the conversion step, which has no secrets by
+# design and so cannot report its own progress; the converting text covers it.
+STAGE_TEXTS = {
+    "downloading": "Downloading the PDF",
+    "converting": "Converting the PDF (scanned pages are read with OCR, which takes longer)",
+    "saving": "Saving the book",
+}
+
 
 class SyncError(RuntimeError):
     """Generic, log-safe failure."""
+
+
+class VersionConflict(SyncError):
+    """record_parse_version: the version number was taken meanwhile."""
 
 
 def load_and_validate_manifest(manifest_path: str) -> dict[str, Any]:
@@ -179,27 +202,6 @@ def collect_assets(manifest: dict[str, Any], assets_dir: str) -> dict[str, bytes
     return assets
 
 
-def public_asset_url(base_url: str, owner_id: str, book_id: str, name: str) -> str:
-    path = asset_object_path(owner_id, book_id, name)
-    return f"{base_url}/storage/v1/object/public/{ASSETS_BUCKET}/{quote(path, safe='/')}"
-
-
-def rewrite_image_srcs(manifest: dict[str, Any], base_url: str, owner_id: str, book_id: str) -> dict[str, Any]:
-    """Return a copy of the manifest whose image srcs are absolute public URLs."""
-    out = dict(manifest)
-    blocks = []
-    for block in manifest.get("blocks") or []:
-        if block.get("type") == "image":
-            try:
-                name = asset_name_from_src(block.get("src"))
-            except ValidationError as exc:
-                raise SyncError("manifest references an invalid asset") from exc
-            block = {**block, "src": public_asset_url(base_url, owner_id, book_id, name)}
-        blocks.append(block)
-    out["blocks"] = blocks
-    return out
-
-
 def fetch_owner_id(client: httpx.Client, base_url: str, key: str, book_id: str) -> str:
     """Owner of the book, read with the service role (never from client input)."""
     response = client.get(
@@ -218,23 +220,69 @@ def fetch_owner_id(client: httpx.Client, base_url: str, key: str, book_id: str) 
 
 
 def upload_assets(
-    client: httpx.Client, base_url: str, key: str, owner_id: str, book_id: str, assets: dict[str, bytes]
+    client: httpx.Client, base_url: str, key: str, owner_id: str, book_id: str,
+    asset_prefix: str, assets: dict[str, bytes],
 ) -> None:
+    """Upload to book_images/<owner>/<book>/<asset_prefix>/<name> (private bucket)."""
     for name, data in assets.items():
-        path = asset_object_path(owner_id, book_id, name)
+        path = image_object_path(owner_id, book_id, asset_prefix, name)
         response = client.post(
-            f"{base_url}/storage/v1/object/{ASSETS_BUCKET}/{quote(path, safe='/')}",
+            f"{base_url}/storage/v1/object/{IMAGES_BUCKET}/{quote(path, safe='/')}",
             headers={
                 "apikey": key,
                 "Authorization": f"Bearer {key}",
                 "Content-Type": ASSET_CONTENT_TYPE,
                 "cache-control": ASSET_CACHE_CONTROL,
-                # Re-parsing a book overwrites its previous files.
+                # A retried commit may re-upload into a prefix used by a failed attempt.
                 "x-upsert": "true",
             },
             content=data,
         )
         response.raise_for_status()
+
+
+def next_version(client: httpx.Client, base_url: str, key: str, book_id: str) -> int:
+    """1 + the highest existing manifest version of the book (service role)."""
+    response = client.get(
+        f"{base_url}/rest/v1/manifest_versions",
+        headers={"apikey": key, "Authorization": f"Bearer {key}"},
+        params={"book_id": f"eq.{book_id}", "select": "version", "order": "version.desc", "limit": "1"},
+    )
+    response.raise_for_status()
+    rows = response.json()
+    if not isinstance(rows, list):
+        raise SyncError("unexpected response while reading versions")
+    if not rows:
+        return 1
+    current = rows[0].get("version") if isinstance(rows[0], dict) else None
+    if not isinstance(current, int) or isinstance(current, bool) or current < 1:
+        raise SyncError("unexpected response while reading versions")
+    return current + 1
+
+
+def record_parse_version(
+    client: httpx.Client, base_url: str, key: str, book_id: str, version: int, manifest: dict[str, Any]
+) -> None:
+    """Atomic commit via the service-role RPC (version row, current_version,
+    codex_manifests, status=completed). Raises VersionConflict if N was taken."""
+    response = client.post(
+        f"{base_url}/rest/v1/rpc/record_parse_version",
+        headers=_headers(key, "return=representation"),
+        json={
+            "p_book_id": book_id,
+            "p_version": version,
+            "p_manifest": manifest,
+            "p_parser_version": PARSER_VERSION,
+        },
+    )
+    if response.status_code == 400:
+        try:
+            message = response.json().get("message")
+        except (ValueError, AttributeError):
+            message = None
+        if message == "version_conflict":
+            raise VersionConflict("manifest version was taken")
+    response.raise_for_status()
 
 
 def _headers(key: str, prefer: str) -> dict[str, str]:
@@ -281,39 +329,34 @@ def sync_manifest(book_id: str, manifest_path: str) -> str:
             # 0. Scanned PDF without any text: tell the user instead of storing an empty book.
             if is_scanned_without_text(manifest_data):
                 _patch_status(client, base_url, key, book_id,
-                              {"status": "failed", "error_log": scanned_error_log(manifest_data)})
+                              {"status": "failed", "error_log": scanned_error_log(manifest_data),
+                               "status_detail": None})
                 return "rejected_scanned"
 
-            # 0b. Upload image assets, then point the manifest at their public URLs.
+            # 1. Progress text (best effort).
+            report_stage_with(client, base_url, key, book_id, "saving")
+
+            # 2. Upload images under p<N>, then commit version N atomically.
             assets_dir = os.path.join(os.path.dirname(os.path.abspath(manifest_path)), "assets")
             assets = collect_assets(manifest_data, assets_dir)
-            if assets:
-                owner_id = fetch_owner_id(client, base_url, key, book_id)
-                upload_assets(client, base_url, key, owner_id, book_id, assets)
-                manifest_data = rewrite_image_srcs(manifest_data, base_url, owner_id, book_id)
-
-            # 1. Upsert the manifest (conflict target is the UNIQUE book_id column).
-            response = client.post(
-                f"{base_url}/rest/v1/codex_manifests",
-                params={"on_conflict": "book_id"},
-                headers=_headers(key, "resolution=merge-duplicates,return=minimal"),
-                json={
-                    "book_id": book_id,
-                    "manifest_data": manifest_data,
-                    "parser_version": PARSER_VERSION,
-                },
-            )
-            response.raise_for_status()
-
-            # 2. Only after the manifest is stored, mark the book completed.
-            _patch_status(client, base_url, key, book_id, {"status": "completed", "error_log": None})
-            return "completed"
+            owner_id = fetch_owner_id(client, base_url, key, book_id) if assets else None
+            for _attempt in range(MAX_VERSION_ATTEMPTS):
+                version = next_version(client, base_url, key, book_id)
+                prefix = asset_prefix_for_version(version)
+                if assets and owner_id:
+                    upload_assets(client, base_url, key, owner_id, book_id, prefix, assets)
+                try:
+                    record_parse_version(client, base_url, key, book_id, version, manifest_data)
+                except VersionConflict:
+                    continue
+                return "completed"
+            raise SyncError("could not allocate a manifest version")
         except (SyncError, httpx.HTTPError):
             # Best effort: record a generic failure on the book, then re-raise.
             try:
                 _patch_status(
                     client, base_url, key, book_id,
-                    {"status": "failed", "error_log": GENERIC_FAILURE_LOG},
+                    {"status": "failed", "error_log": GENERIC_FAILURE_LOG, "status_detail": None},
                 )
             except Exception:  # noqa: BLE001 - never mask the original failure
                 pass
@@ -335,11 +378,55 @@ def mark_failed(book_id: str) -> None:
     with httpx.Client(timeout=30.0, follow_redirects=False) as client:
         _patch_status(
             client, base_url, key, book_id,
-            {"status": "failed", "error_log": "Parsing pipeline failed."},
+            {"status": "failed", "error_log": "Parsing pipeline failed.", "status_detail": None},
         )
 
 
+def report_stage_with(client: httpx.Client, base_url: str, key: str, book_id: str, stage: str) -> bool:
+    """Set books.status_detail to the fixed text of ``stage`` while the book is
+    processing. Best effort: returns False instead of raising on HTTP errors."""
+    text = STAGE_TEXTS[stage]
+    try:
+        response = client.patch(
+            f"{base_url}/rest/v1/books",
+            params={"id": f"eq.{book_id}", "status": "eq.processing"},
+            headers=_headers(key, "return=minimal"),
+            json={"status_detail": text},
+        )
+        response.raise_for_status()
+    except httpx.HTTPError:
+        return False
+    return True
+
+
+def report_stage(book_id: str, stage: str) -> bool:
+    """CLI entry for --stage (see report_stage_with)."""
+    from download_pdf import PipelineError, validate_supabase_url
+
+    book_id = validate_book_id(book_id)
+    if stage not in STAGE_TEXTS:
+        raise SyncError("unknown stage")
+    try:
+        base_url = validate_supabase_url(os.environ.get("NEXT_PUBLIC_SUPABASE_URL"))
+    except PipelineError as exc:
+        raise SyncError(str(exc)) from exc
+    key = os.environ.get("SUPABASE_SERVICE_ROLE_KEY")
+    if not key:
+        raise SyncError("service key is not configured")
+    with httpx.Client(timeout=15.0, follow_redirects=False) as client:
+        return report_stage_with(client, base_url, key, book_id, stage)
+
+
 def main(argv: list[str]) -> int:
+    if len(argv) == 4 and argv[1] == "--stage":
+        try:
+            ok = report_stage(argv[2], argv[3])
+        except (ValidationError, SyncError) as exc:
+            print(f"Warning: progress not reported ({exc})")
+            return 0
+        if not ok:
+            print("Warning: progress not reported (upstream request failed)")
+        return 0
     if len(argv) == 3 and argv[1] == "--mark-failed":
         action = lambda: mark_failed(argv[2])  # noqa: E731
     elif len(argv) == 3:
@@ -347,6 +434,7 @@ def main(argv: list[str]) -> int:
     else:
         print("Usage: python scripts/sync_manifest.py <book_id> <manifest_path>")
         print("       python scripts/sync_manifest.py --mark-failed <book_id>")
+        print("       python scripts/sync_manifest.py --stage <book_id> <downloading|converting|saving>")
         return 2
     try:
         outcome = action()
