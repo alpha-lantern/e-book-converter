@@ -11,6 +11,12 @@ name: Parser Workflow
 #     untrusted PDF gets none.
 #   - This repository is public, so workflow logs are public: do not echo
 #     payload values, file names or upstream response bodies.
+#   - AI enhancer (CONTRACTS section 3): runs only when the payload's
+#     enhancer_consent is exactly true AND vars.CODEX_ENHANCER == 'gemini'.
+#     If vars.CODEX_REQUIRE_PAID_ENHANCER == 'true', it also needs
+#     vars.CODEX_GEMINI_TIER == 'paid'; otherwise the book is converted without
+#     the enhancer. secrets.GEMINI_API_KEY is given only to the enhanced parse
+#     step, and that step only runs when enhancing.
 
 on:
   repository_dispatch:
@@ -33,8 +39,15 @@ jobs:
         env:
           BOOK_ID: ${{ github.event.client_payload.book_id }}
           STORAGE_PATH: ${{ github.event.client_payload.storage_path }}
+          ENHANCER_CONSENT: ${{ github.event.client_payload.enhancer_consent }}
         run: |
           set -euo pipefail
+          # Missing (older dispatchers) means false; anything but true/false is rejected.
+          consent="${ENHANCER_CONSENT:-}"
+          if [[ -n "$consent" && "$consent" != "true" && "$consent" != "false" ]]; then
+            echo "::error::Invalid enhancer_consent in dispatch payload."
+            exit 1
+          fi
           uuid='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
           uuid_re="^${uuid}$"
           path_re="^${uuid}/[a-z0-9]+(-[a-z0-9]+)*_${uuid}\.[pP][dD][fF]$"
@@ -47,6 +60,26 @@ jobs:
             exit 1
           fi
           echo "Payload validated."
+
+      - name: Decide AI enhancer
+        id: enhancer
+        env:
+          ENHANCER_CONSENT: ${{ github.event.client_payload.enhancer_consent }}
+          CODEX_ENHANCER: ${{ vars.CODEX_ENHANCER }}
+          CODEX_REQUIRE_PAID_ENHANCER: ${{ vars.CODEX_REQUIRE_PAID_ENHANCER }}
+          CODEX_GEMINI_TIER: ${{ vars.CODEX_GEMINI_TIER }}
+        run: |
+          set -euo pipefail
+          enhance=false
+          if [[ "${ENHANCER_CONSENT:-}" == "true" && "${CODEX_ENHANCER:-}" == "gemini" ]]; then
+            if [[ "${CODEX_REQUIRE_PAID_ENHANCER:-}" == "true" && "${CODEX_GEMINI_TIER:-}" != "paid" ]]; then
+              echo "::warning::AI enhancer skipped: a paid Gemini tier is required (CODEX_REQUIRE_PAID_ENHANCER)."
+            else
+              enhance=true
+            fi
+          fi
+          echo "enhance=$enhance" >> "$GITHUB_OUTPUT"
+          echo "AI enhancer: $enhance"
 
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -72,6 +105,16 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-spa
 
+      - name: Report progress (downloading)
+        # Best effort: fixed stage key, only while the book is processing.
+        continue-on-error: true
+        env:
+          BOOK_ID: ${{ github.event.client_payload.book_id }}
+          PYTHONPATH: ${{ github.workspace }}/engine
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: python3 scripts/sync_manifest.py --stage "$BOOK_ID" downloading
+
       - name: Download PDF from Supabase Storage
         id: download
         env:
@@ -81,7 +124,17 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: python3 scripts/download_pdf.py "$BOOK_ID" "$STORAGE_PATH" "$RUNNER_TEMP/input.pdf"
 
+      - name: Report progress (converting)
+        continue-on-error: true
+        env:
+          BOOK_ID: ${{ github.event.client_payload.book_id }}
+          PYTHONPATH: ${{ github.workspace }}/engine
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: python3 scripts/sync_manifest.py --stage "$BOOK_ID" converting
+
       - name: Run Parser
+        if: steps.enhancer.outputs.enhance != 'true'
         # No secrets in this step: it processes an untrusted, user-supplied PDF.
         # The v2 pipeline writes image assets to codex-out/assets/ next to the manifest.
         # CODEX_PIPELINE comes from a repository variable (trusted, admin-controlled) so
@@ -93,9 +146,29 @@ jobs:
           mkdir -p "$RUNNER_TEMP/codex-out"
           python3 -m codex_engine.main "$RUNNER_TEMP/input.pdf" --output "$RUNNER_TEMP/codex-out/manifest.json"
 
+      - name: Install AI enhancer SDK
+        if: steps.enhancer.outputs.enhance == 'true'
+        # Fixed requirements file only: no payload values, no secrets.
+        run: pip install -r engine/requirements-enhance.txt
+
+      - name: Run Parser with AI enhancer
+        if: steps.enhancer.outputs.enhance == 'true'
+        # Same as "Run Parser" plus the Gemini key: the owner consented for this book
+        # and the operator enabled the enhancer. Only Gemini API credentials are
+        # exposed here (no Supabase secrets); block text is sent to Gemini.
+        env:
+          PYTHONPATH: ${{ github.workspace }}/engine
+          CODEX_PIPELINE: ${{ vars.CODEX_PIPELINE || 'v2' }}
+          CODEX_GEMINI_TIER: ${{ vars.CODEX_GEMINI_TIER || 'free' }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/codex-out"
+          python3 -m codex_engine.main "$RUNNER_TEMP/input.pdf" --output "$RUNNER_TEMP/codex-out/manifest.json" --enhance gemini
+
       - name: Sync Manifest to Database
-        # Uploads referenced assets to book_assets/<owner_id>/<book_id>/assets/ (owner read
-        # from the books row), rewrites image srcs to public URLs, then stores the manifest.
+        # Uploads referenced images to the private book_images/<owner_id>/<book_id>/p<N>/
+        # (owner read from the books row), then commits manifest version N through
+        # record_parse_version (current version, codex_manifests, status completed).
         env:
           BOOK_ID: ${{ github.event.client_payload.book_id }}
           PYTHONPATH: ${{ github.workspace }}/engine

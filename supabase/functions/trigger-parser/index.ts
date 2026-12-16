@@ -6,7 +6,9 @@
 //   3. The storage path must live under the caller's own user-id folder.
 //   4. The book is read with the CALLER's auth context (RLS applies) and must
 //      be owned by the caller and reference exactly that storage path.
-//   5. public.request_parse() (caller's context) enforces the per-book
+//   5. books.enhancer_consent (read in step 4) is sent as a strict boolean
+//      in the dispatch payload; the workflow decides whether to enhance.
+//   6. public.request_parse() (caller's context) enforces the per-book
 //      cooldown and per-user daily cap and requeues the book; rate-limited
 //      calls get HTTP 429.
 //   Only then is the repository_dispatch sent. Clients receive generic error
@@ -28,6 +30,7 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 import {
   classifyRequestParseError,
   corsHeaders,
+  enhancerConsentFromBook,
   isAuthorizedDispatch,
   isOriginAllowed,
   parseAllowedOrigins,
@@ -120,7 +123,7 @@ Deno.serve(async (req) => {
     // --- 3. Authorize via the DB with the caller's context (RLS applies) --
     const { data: book, error: bookError } = await supabase
       .from("books")
-      .select("id, owner_id, original_pdf_url")
+      .select("id, owner_id, original_pdf_url, enhancer_consent")
       .eq("id", request.bookId)
       .maybeSingle();
     if (bookError) {
@@ -181,6 +184,8 @@ Deno.serve(async (req) => {
         client_payload: {
           book_id: request.bookId,
           storage_path: request.storagePath,
+          // Strict boolean; parse.yml re-validates it (only "true" / "false").
+          enhancer_consent: enhancerConsentFromBook(book),
         },
       }),
     });

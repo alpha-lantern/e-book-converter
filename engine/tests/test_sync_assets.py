@@ -1,7 +1,8 @@
 """
-Tests for the asset part of scripts/sync_manifest.py and the asset helpers in
+Tests for scripts/sync_manifest.py and the asset helpers in
 scripts/pipeline_security.py: name/path validation, size caps, WebP check,
-upload requests, URL rewriting and the scanned-PDF rejection.
+private image uploads, versioned commits (record_parse_version) with conflict
+retries, progress stages and the scanned-PDF rejection.
 
 All network calls are served by httpx.MockTransport; nothing leaves the machine.
 """
@@ -88,6 +89,24 @@ def test_asset_name_from_src_rejects(src):
         ps.asset_name_from_src(src)
 
 
+def test_image_object_path():
+    assert ps.image_object_path(OWNER, BOOK, "p3", "a.webp") == f"{OWNER}/{BOOK}/p3/a.webp"
+    for prefix in ["p0", "assets", "p1/..", "P1", "p", "p1x", "", None]:
+        with pytest.raises(ps.ValidationError):
+            ps.image_object_path(OWNER, BOOK, prefix, "a.webp")
+
+
+@pytest.mark.parametrize("version,prefix", [(1, "p1"), (42, "p42")])
+def test_asset_prefix_for_version(version, prefix):
+    assert ps.asset_prefix_for_version(version) == prefix
+
+
+@pytest.mark.parametrize("version", [0, -1, True, "1", 1.0, None, 10**9])
+def test_asset_prefix_for_version_rejects(version):
+    with pytest.raises(ps.ValidationError):
+        ps.asset_prefix_for_version(version)
+
+
 def test_asset_object_path():
     assert ps.asset_object_path(OWNER, BOOK, "p1-img1.webp") == f"{OWNER}/{BOOK}/assets/p1-img1.webp"
     for owner, book, name in [(BOOK.upper(), OWNER, "a.webp"), ("../x", BOOK, "a.webp"),
@@ -161,104 +180,193 @@ def test_collect_assets_enforces_count_cap(tmp_path, monkeypatch):
         sync_manifest.collect_assets(m, str(tmp_path / "assets"))
 
 
-def test_rewrite_image_srcs():
-    m = _manifest([_block("p", "x"), _block("image", src="assets/p1-img1.webp", alt="cat")])
-    out = sync_manifest.rewrite_image_srcs(m, BASE, OWNER, BOOK)
-    assert out["blocks"][1]["src"] == (
-        f"{BASE}/storage/v1/object/public/book_assets/{OWNER}/{BOOK}/assets/p1-img1.webp")
-    assert out["blocks"][1]["alt"] == "cat"
-    assert out["blocks"][0] == m["blocks"][0]
-    assert m["blocks"][1]["src"] == "assets/p1-img1.webp"  # input not mutated
-    CodexManifest.model_validate(out)
-
-
 # ------------------------------------------------------------------ end to end (mocked HTTP)
 
 
-def test_sync_uploads_assets_and_stores_absolute_urls(tmp_path, monkeypatch, supabase_env):
-    seen = []
-    stored = {}
+class FakeSupabase:
+    """httpx.MockTransport handler emulating the PostgREST/Storage calls of a parse sync."""
 
-    def handler(request):
-        seen.append((request.method, request.url.path))
+    def __init__(self, owner=OWNER, latest_version=None, conflicts=0, upload_status=200):
+        self.owner = owner
+        self.latest_version = latest_version
+        self.conflicts = conflicts
+        self.upload_status = upload_status
+        self.seen = []
+        self.patches = []
+        self.uploads = []
+        self.commits = []
+
+    def __call__(self, request):
+        self.seen.append((request.method, request.url.path))
         assert request.headers["authorization"] == f"Bearer {KEY}"
-        if request.method == "GET":
+        path = request.url.path
+        if request.method == "GET" and path == "/rest/v1/books":
             assert dict(request.url.params) == {"id": f"eq.{BOOK}", "select": "owner_id"}
-            return httpx.Response(200, json=[{"owner_id": OWNER}])
-        if request.url.path.startswith("/storage/"):
+            return httpx.Response(200, json=[{"owner_id": self.owner}])
+        if request.method == "GET" and path == "/rest/v1/manifest_versions":
+            assert dict(request.url.params) == {"book_id": f"eq.{BOOK}", "select": "version",
+                                                "order": "version.desc", "limit": "1"}
+            rows = [] if self.latest_version is None else [{"version": self.latest_version}]
+            return httpx.Response(200, json=rows)
+        if path.startswith("/storage/"):
             assert request.headers["content-type"] == "image/webp"
-            assert request.headers["x-upsert"] == "true"
             assert request.content == WEBP
-            return httpx.Response(200, json={"Key": "x"})
-        if request.method == "POST":
-            stored.update(json.loads(request.content))
-            return httpx.Response(201)
-        assert json.loads(request.content)["status"] == "completed"
-        return httpx.Response(200, json=[{"id": BOOK}])
+            self.uploads.append(path)
+            return httpx.Response(self.upload_status, text=f"bad mime {KEY} {OWNER}")
+        if request.method == "POST" and path == "/rest/v1/rpc/record_parse_version":
+            body = json.loads(request.content)
+            self.commits.append(body)
+            if self.conflicts:
+                self.conflicts -= 1
+                self.latest_version = body["p_version"]  # someone else took it
+                return httpx.Response(400, json={"code": "P0001", "message": "version_conflict"})
+            return httpx.Response(200, json=[{"version": body["p_version"], "revision": 7}])
+        if request.method == "PATCH" and path == "/rest/v1/books":
+            self.patches.append((dict(request.url.params), json.loads(request.content)))
+            return httpx.Response(200, json=[{"id": BOOK}])
+        pytest.fail(f"unexpected {request.method} {path}")
 
-    _patch_client(monkeypatch, handler)
+
+def test_sync_uploads_private_images_and_commits_a_parse_version(tmp_path, monkeypatch, supabase_env):
+    fake = FakeSupabase(latest_version=2)
+    _patch_client(monkeypatch, fake)
     m = _manifest([_block("p", "text"), _block("image", src="assets/p1-img1.webp")])
     assert sync_manifest.sync_manifest(BOOK, _write(tmp_path, m, {"p1-img1.webp": WEBP})) == "completed"
-    assert seen == [
-        ("GET", "/rest/v1/books"),
-        ("POST", f"/storage/v1/object/book_assets/{OWNER}/{BOOK}/assets/p1-img1.webp"),
-        ("POST", "/rest/v1/codex_manifests"),
-        ("PATCH", "/rest/v1/books"),
+    assert fake.seen == [
+        ("PATCH", "/rest/v1/books"),                       # status_detail "Saving the book"
+        ("GET", "/rest/v1/books"),                         # owner
+        ("GET", "/rest/v1/manifest_versions"),             # next version = 3
+        ("POST", f"/storage/v1/object/book_images/{OWNER}/{BOOK}/p3/p1-img1.webp"),
+        ("POST", "/rest/v1/rpc/record_parse_version"),
     ]
-    assert stored["manifest_data"]["blocks"][1]["src"] == (
-        f"{BASE}/storage/v1/object/public/book_assets/{OWNER}/{BOOK}/assets/p1-img1.webp")
+    assert fake.patches == [({"id": f"eq.{BOOK}", "status": "eq.processing"},
+                             {"status_detail": "Saving the book"})]
+    commit = fake.commits[0]
+    assert commit["p_book_id"] == BOOK and commit["p_version"] == 3
+    assert commit["p_parser_version"] == sync_manifest.PARSER_VERSION
+    # Image srcs stay manifest-relative: the editor signs them, Phase 3 publishes them.
+    assert commit["p_manifest"]["blocks"][1]["src"] == "assets/p1-img1.webp"
+
+
+def test_sync_first_parse_is_version_1(tmp_path, monkeypatch, supabase_env):
+    fake = FakeSupabase(latest_version=None)
+    _patch_client(monkeypatch, fake)
+    sync_manifest.sync_manifest(BOOK, _write(tmp_path, _manifest([_block("p", "x")])))
+    assert fake.commits[0]["p_version"] == 1
+
+
+def test_sync_retries_on_version_conflict_with_a_new_prefix(tmp_path, monkeypatch, supabase_env):
+    fake = FakeSupabase(latest_version=1, conflicts=1)
+    _patch_client(monkeypatch, fake)
+    m = _manifest([_block("image", src="assets/a.webp")])
+    assert sync_manifest.sync_manifest(BOOK, _write(tmp_path, m, {"a.webp": WEBP})) == "completed"
+    assert [c["p_version"] for c in fake.commits] == [2, 3]
+    assert fake.uploads == [f"/storage/v1/object/book_images/{OWNER}/{BOOK}/p2/a.webp",
+                            f"/storage/v1/object/book_images/{OWNER}/{BOOK}/p3/a.webp"]
+
+
+def test_sync_gives_up_after_repeated_conflicts(tmp_path, monkeypatch, supabase_env):
+    fake = FakeSupabase(latest_version=1, conflicts=99)
+    _patch_client(monkeypatch, fake)
+    with pytest.raises(sync_manifest.SyncError, match="allocate"):
+        sync_manifest.sync_manifest(BOOK, _write(tmp_path, _manifest([_block("p", "x")])))
+    assert len(fake.commits) == sync_manifest.MAX_VERSION_ATTEMPTS
+    assert fake.patches[-1][1] == {"status": "failed", "error_log": sync_manifest.GENERIC_FAILURE_LOG,
+                                   "status_detail": None}
 
 
 def test_sync_without_images_makes_no_storage_calls(tmp_path, monkeypatch, supabase_env):
-    seen = []
+    fake = FakeSupabase()
+    _patch_client(monkeypatch, fake)
+    sync_manifest.sync_manifest(BOOK, _write(tmp_path, _manifest([_block("p", "x")])))
+    assert [m for m, _ in fake.seen] == ["PATCH", "GET", "POST"]
+    assert not fake.uploads
+
+
+def test_sync_ignores_progress_failures(tmp_path, monkeypatch, supabase_env):
+    fake = FakeSupabase()
 
     def handler(request):
-        seen.append(request.method)
         if request.method == "PATCH":
-            return httpx.Response(200, json=[{"id": BOOK}])
-        return httpx.Response(201)
+            return httpx.Response(503)
+        return fake(request)
 
     _patch_client(monkeypatch, handler)
-    sync_manifest.sync_manifest(BOOK, _write(tmp_path, _manifest([_block("p", "x")])))
-    assert seen == ["POST", "PATCH"]
+    assert sync_manifest.sync_manifest(BOOK, _write(tmp_path, _manifest([_block("p", "x")]))) == "completed"
 
 
 @pytest.mark.parametrize("owner", [None, "", "not-a-uuid", BOOK.upper(), f"{OWNER}/../x", 7])
 def test_sync_rejects_invalid_owner_from_db(tmp_path, monkeypatch, supabase_env, owner):
-    patches = []
-
-    def handler(request):
-        if request.method == "GET":
-            return httpx.Response(200, json=[{"owner_id": owner}])
-        if request.method == "PATCH":
-            patches.append(json.loads(request.content))
-            return httpx.Response(200, json=[{"id": BOOK}])
-        pytest.fail(f"unexpected {request.method} {request.url.path}")
-
-    _patch_client(monkeypatch, handler)
+    fake = FakeSupabase(owner=owner)
+    _patch_client(monkeypatch, fake)
     m = _manifest([_block("image", src="assets/a.webp")])
     with pytest.raises(sync_manifest.SyncError):
         sync_manifest.sync_manifest(BOOK, _write(tmp_path, m, {"a.webp": WEBP}))
-    assert patches == [{"status": "failed", "error_log": sync_manifest.GENERIC_FAILURE_LOG}]
+    assert not fake.uploads and not fake.commits
+    assert fake.patches[-1][1] == {"status": "failed", "error_log": sync_manifest.GENERIC_FAILURE_LOG,
+                                   "status_detail": None}
 
 
 def test_sync_upload_failure_is_generic_and_stores_nothing(tmp_path, monkeypatch, supabase_env, capsys):
-    def handler(request):
-        if request.method == "GET":
-            return httpx.Response(200, json=[{"owner_id": OWNER}])
-        if request.url.path.startswith("/storage/"):
-            return httpx.Response(400, text=f"bad mime {KEY} {OWNER}")
-        if request.method == "PATCH":
-            assert json.loads(request.content)["status"] == "failed"
-            return httpx.Response(200, json=[{"id": BOOK}])
-        pytest.fail("manifest must not be stored after a failed upload")
-
-    _patch_client(monkeypatch, handler)
+    fake = FakeSupabase(upload_status=400)
+    _patch_client(monkeypatch, fake)
     m = _manifest([_block("image", src="assets/a.webp")])
     assert sync_manifest.main(["x", BOOK, _write(tmp_path, m, {"a.webp": WEBP})]) == 1
+    assert not fake.commits, "no version may be committed after a failed upload"
+    assert fake.patches[-1][1]["status"] == "failed"
     out = capsys.readouterr().out
     assert "HTTP 400" in out
     assert KEY not in out and OWNER not in out and "a.webp" not in out
+
+
+def test_record_parse_version_other_400_is_an_http_error(monkeypatch):
+    def handler(request):
+        return httpx.Response(400, json={"code": "P0001", "message": "invalid_manifest"})
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(httpx.HTTPStatusError):
+            sync_manifest.record_parse_version(client, BASE, KEY, BOOK, 1, {"meta": {}})
+
+
+@pytest.mark.parametrize("rows", [{"x": 1}, [{"version": "2"}], [{"version": 0}], [{"version": True}], ["x"]])
+def test_next_version_rejects_unexpected_rows(rows):
+    def handler(request):
+        return httpx.Response(200, json=rows)
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(sync_manifest.SyncError):
+            sync_manifest.next_version(client, BASE, KEY, BOOK)
+
+
+# ------------------------------------------------------------------ progress (--stage)
+
+
+def test_stage_cli_writes_fixed_text_while_processing(monkeypatch, supabase_env):
+    fake = FakeSupabase()
+    _patch_client(monkeypatch, fake)
+    assert sync_manifest.main(["x", "--stage", BOOK, "converting"]) == 0
+    assert fake.patches == [({"id": f"eq.{BOOK}", "status": "eq.processing"},
+                             {"status_detail": sync_manifest.STAGE_TEXTS["converting"]})]
+
+
+@pytest.mark.parametrize("args", [[BOOK, "rm -rf"], [BOOK, "Saving"], ["not-a-uuid", "saving"]])
+def test_stage_cli_rejects_unknown_input_without_failing(monkeypatch, supabase_env, args, capsys):
+    _patch_client(monkeypatch, lambda request: pytest.fail("no request expected"))
+    assert sync_manifest.main(["x", "--stage", *args]) == 0
+    assert "Warning" in capsys.readouterr().out
+
+
+def test_stage_cli_never_fails_the_run(monkeypatch, supabase_env, capsys):
+    _patch_client(monkeypatch, lambda request: httpx.Response(500))
+    assert sync_manifest.main(["x", "--stage", BOOK, "downloading"]) == 0
+
+
+def test_mark_failed_clears_status_detail(monkeypatch, supabase_env):
+    fake = FakeSupabase()
+    _patch_client(monkeypatch, fake)
+    assert sync_manifest.main(["x", "--mark-failed", BOOK]) == 0
+    assert fake.patches == [({"id": f"eq.{BOOK}"},
+                             {"status": "failed", "error_log": "Parsing pipeline failed.", "status_detail": None})]
 
 
 def test_sync_rejects_scanned_pdf_with_friendly_message(tmp_path, monkeypatch, supabase_env, capsys):
@@ -272,7 +380,7 @@ def test_sync_rejects_scanned_pdf_with_friendly_message(tmp_path, monkeypatch, s
     _patch_client(monkeypatch, handler)
     m = _manifest([_block("p", "   ")], warnings=["no_text_layer: pages 1-3 contain no extractable text"])
     assert sync_manifest.main(["x", BOOK, _write(tmp_path, m)]) == 0
-    assert patches == [{"status": "failed", "error_log": sync_manifest.SCANNED_PDF_ERROR_LOG}]
+    assert patches == [{"status": "failed", "error_log": sync_manifest.SCANNED_PDF_ERROR_LOG, "status_detail": None}]
     assert sync_manifest.SCANNED_PDF_ERROR_LOG == (
         "This PDF has no selectable text (it looks scanned). Scanned PDFs aren't supported yet.")
 
@@ -323,22 +431,16 @@ def test_sync_rejects_unreadable_scan_after_ocr(tmp_path, monkeypatch, supabase_
     _patch_client(monkeypatch, handler)
     m = _manifest([], warnings=["no_text_layer: page 1", "ocr_no_text: OCR found no text on page 1"])
     assert sync_manifest.main(["x", BOOK, _write(tmp_path, m)]) == 0
-    assert patches == [{"status": "failed", "error_log": sync_manifest.SCANNED_OCR_FAILED_ERROR_LOG}]
+    assert patches == [{"status": "failed", "error_log": sync_manifest.SCANNED_OCR_FAILED_ERROR_LOG,
+                        "status_detail": None}]
 
 
 def test_sync_stores_ocr_book(tmp_path, monkeypatch, supabase_env):
-    methods = []
-
-    def handler(request):
-        methods.append(request.method)
-        if request.method == "PATCH":
-            assert json.loads(request.content)["status"] == "completed"
-        return httpx.Response(201 if request.method == "POST" else 200, json=[{"id": BOOK}])
-
-    _patch_client(monkeypatch, handler)
+    fake = FakeSupabase()
+    _patch_client(monkeypatch, fake)
     m = _manifest([_block("p", "Text read with OCR")], warnings=["ocr_used: page 1 read with OCR"])
     assert sync_manifest.main(["x", BOOK, _write(tmp_path, m)]) == 0
-    assert methods == ["POST", "PATCH"]
+    assert len(fake.commits) == 1
 
 
 def test_workflow_uses_codex_out_dir_and_v2():
@@ -347,3 +449,95 @@ def test_workflow_uses_codex_out_dir_and_v2():
     assert '--output "$RUNNER_TEMP/codex-out/manifest.json"' in text
     assert 'sync_manifest.py "$BOOK_ID" "$RUNNER_TEMP/codex-out/manifest.json"' in text
     assert 'rm -rf "$RUNNER_TEMP/input.pdf" "$RUNNER_TEMP/codex-out"' in text
+
+
+def _workflow_steps() -> dict[str, str]:
+    text = (REPO_ROOT / ".github/workflows/parse.yml").read_text(encoding="utf-8")
+    steps = {}
+    for chunk in text.split("\n      - name: ")[1:]:
+        name, _, body = chunk.partition("\n")
+        steps[name.strip()] = body
+    return steps
+
+
+def test_workflow_untrusted_payload_only_via_env():
+    for name, body in _workflow_steps().items():
+        run = body.split("run:", 1)[1] if "run:" in body else ""
+        assert "client_payload" not in run, f"payload interpolated in run of {name!r}"
+        assert "${{" not in run, f"expression interpolated in run of {name!r}"
+
+
+def test_workflow_gemini_key_only_in_enhanced_parse_step():
+    steps = _workflow_steps()
+    holders = [name for name, body in steps.items() if "GEMINI_API_KEY" in body]
+    assert holders == ["Run Parser with AI enhancer"]
+    enhanced = steps["Run Parser with AI enhancer"]
+    assert "if: steps.enhancer.outputs.enhance == 'true'" in enhanced
+    assert "--enhance gemini" in enhanced
+    assert "SUPABASE_SERVICE_ROLE_KEY" not in enhanced
+    plain = steps["Run Parser"]
+    assert "if: steps.enhancer.outputs.enhance != 'true'" in plain
+    assert "secrets." not in plain and "--enhance" not in plain
+
+
+def _run_step(name: str, env: dict[str, str], tmp_path) -> tuple[int, str]:
+    import subprocess
+    import textwrap
+    body = _workflow_steps()[name]
+    script = textwrap.dedent(body[body.index("run: |") + len("run: |"):].strip("\n"))
+    out = tmp_path / "github_output"
+    out.write_text("")
+    proc = subprocess.run(["bash", "-c", script], env={"PATH": "/usr/bin:/bin", "GITHUB_OUTPUT": str(out), **env},
+                          capture_output=True, text=True, check=False)
+    return proc.returncode, out.read_text()
+
+
+VALID_PAYLOAD = {"BOOK_ID": BOOK, "STORAGE_PATH": f"{OWNER}/my-book_{BOOK}.pdf"}
+
+
+@pytest.mark.parametrize("consent,ok", [(None, True), ("", True), ("true", True), ("false", True),
+                                        ("True", False), ("1", False), ("true; id", False), ('"true"', False)])
+def test_workflow_validates_enhancer_consent(tmp_path, consent, ok):
+    env = dict(VALID_PAYLOAD)
+    if consent is not None:
+        env["ENHANCER_CONSENT"] = consent
+    code, _ = _run_step("Validate dispatch payload", env, tmp_path)
+    assert (code == 0) == ok
+
+
+@pytest.mark.parametrize("env,expected", [
+    ({}, "false"),
+    ({"ENHANCER_CONSENT": "true"}, "false"),                                   # operator switch off
+    ({"CODEX_ENHANCER": "gemini"}, "false"),                                   # no consent
+    ({"ENHANCER_CONSENT": "false", "CODEX_ENHANCER": "gemini"}, "false"),
+    ({"ENHANCER_CONSENT": "true", "CODEX_ENHANCER": "anthropic"}, "false"),
+    ({"ENHANCER_CONSENT": "true", "CODEX_ENHANCER": "gemini"}, "true"),        # free tier allowed by default
+    ({"ENHANCER_CONSENT": "true", "CODEX_ENHANCER": "gemini", "CODEX_REQUIRE_PAID_ENHANCER": "true"}, "false"),
+    ({"ENHANCER_CONSENT": "true", "CODEX_ENHANCER": "gemini", "CODEX_REQUIRE_PAID_ENHANCER": "true",
+      "CODEX_GEMINI_TIER": "free"}, "false"),
+    ({"ENHANCER_CONSENT": "true", "CODEX_ENHANCER": "gemini", "CODEX_REQUIRE_PAID_ENHANCER": "true",
+      "CODEX_GEMINI_TIER": "paid"}, "true"),
+])
+def test_workflow_enhancer_decision(tmp_path, env, expected):
+    code, output = _run_step("Decide AI enhancer", env, tmp_path)
+    assert code == 0
+    assert output == f"enhance={expected}\n"
+
+
+def test_workflow_enhancer_decision_has_no_secrets():
+    assert "secrets." not in _workflow_steps()["Decide AI enhancer"]
+
+
+def test_workflow_reports_progress_stages():
+    steps = _workflow_steps()
+    assert '--stage "$BOOK_ID" downloading' in steps["Report progress (downloading)"]
+    assert '--stage "$BOOK_ID" converting' in steps["Report progress (converting)"]
+    for name in ("Report progress (downloading)", "Report progress (converting)"):
+        assert "continue-on-error: true" in steps[name]
+
+
+def test_workflow_actions_stay_pinned():
+    text = (REPO_ROOT / ".github/workflows/parse.yml").read_text(encoding="utf-8")
+    import re
+    for ref in re.findall(r"uses:\s*(\S+)", text):
+        assert re.fullmatch(r"[\w.-]+/[\w.-]+@[0-9a-f]{40}", ref), ref

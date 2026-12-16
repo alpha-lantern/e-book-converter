@@ -1,3 +1,12 @@
+"""Legacy all-in-one parser entry point (v1 heuristics). Not used by
+.github/workflows/parse.yml, which runs download_pdf.py, codex_engine.main and
+sync_manifest.py as separate steps.
+
+Storage is delegated to scripts/sync_manifest.py, so this path also creates a
+`parse` manifest version through record_parse_version() and writes the same
+progress texts (books.status_detail) and failure states.
+"""
+import json
 import os
 import sys
 import tempfile
@@ -5,6 +14,8 @@ import traceback
 import requests
 import typer
 from supabase import create_client, Client
+
+import sync_manifest
 from codex_engine.extractor import stream_text_with_metadata
 from codex_engine.heuristics import calculate_base_size, cluster_spans_by_y, classify_block
 from codex_engine.models import CodexManifest, CodexMeta, CodexSEO
@@ -58,12 +69,8 @@ def main(
 
     supabase: Client = create_client(supabase_url, supabase_key)
 
-    # 1. Update status to processing
-    try:
-        supabase.table("books").update({"status": "processing", "error_log": None}).eq("id", book_id).execute()
-    except Exception as e:
-        typer.echo(f"Failed to update book status to processing: {e}", err=True)
-        raise typer.Exit(code=1)
+    # 1. Progress text (best effort; the book is already 'processing' via request_parse).
+    sync_manifest.report_stage(book_id, "downloading")
 
     # Use delete=False for cross-platform compatibility with functions that open the file by path
     fd, temp_path = tempfile.mkstemp(suffix=".pdf")
@@ -75,6 +82,7 @@ def main(
 
         # 3. Parse PDF (Two-Pass)
         typer.echo("Parsing PDF...")
+        sync_manifest.report_stage(book_id, "converting")
 
         # Pass 1: BaseSize
         stream = stream_text_with_metadata(temp_path)
@@ -141,32 +149,25 @@ def main(
             blocks=blocks
         )
 
-        # 5. Upsert Manifest and Update Status
+        # 5. Store it as a new parse version (sync_manifest validates it again,
+        #    commits via record_parse_version and marks the book completed).
         typer.echo("Saving manifest to database...")
-        manifest_dict = manifest.model_dump(mode="json")
+        with tempfile.TemporaryDirectory() as out_dir:
+            manifest_path = os.path.join(out_dir, "manifest.json")
+            with open(manifest_path, "w", encoding="utf-8") as fh:
+                json.dump(manifest.model_dump(mode="json"), fh)
+            outcome = sync_manifest.sync_manifest(book_id, manifest_path)
 
-        supabase.table("codex_manifests").upsert({
-            "book_id": book_id,
-            "manifest_data": manifest_dict,
-            "parser_version": "0.1.0"
-        }).execute()
-
-        supabase.table("books").update({
-            "status": "completed"
-        }).eq("id", book_id).execute()
-
-        typer.echo("Parsing completed successfully.")
+        typer.echo("Parsing completed successfully." if outcome == "completed"
+                   else "Book marked as failed: the PDF has no text layer (scanned).")
 
     except Exception as e:
-        error_msg = f"Error during parsing: {e}\n{traceback.format_exc()}"
-        typer.echo(error_msg, err=True)
+        # Details stay in the local log; the book gets the generic message.
+        typer.echo(f"Error during parsing: {e}\n{traceback.format_exc()}", err=True)
         try:
-            supabase.table("books").update({
-                "status": "failed",
-                "error_log": error_msg
-            }).eq("id", book_id).execute()
-        except Exception as db_e:
-            typer.echo(f"Failed to log error to database: {db_e}", err=True)
+            sync_manifest.mark_failed(book_id)
+        except Exception as db_e:  # noqa: BLE001
+            typer.echo(f"Failed to mark the book as failed: {type(db_e).__name__}", err=True)
         raise typer.Exit(code=1)
     finally:
         if os.path.exists(temp_path):

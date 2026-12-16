@@ -75,6 +75,18 @@ export interface BookRow {
   id?: unknown;
   owner_id?: unknown;
   original_pdf_url?: unknown;
+  enhancer_consent?: unknown;
+}
+
+/**
+ * books.enhancer_consent as a strict boolean for the dispatch payload: only a
+ * real `true` enables the AI enhancer; anything else (null, "true", 1) is false.
+ * The workflow also requires the repository variable CODEX_ENHANCER=gemini.
+ */
+export function enhancerConsentFromBook(
+  book: BookRow | null | undefined,
+): boolean {
+  return book?.enhancer_consent === true;
 }
 
 /**
