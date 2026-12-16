@@ -7,7 +7,7 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
 
-SELECT plan(95);
+SELECT plan(103);
 
 -- ---------------------------------------------------------------------------
 -- Fixtures (as postgres)
@@ -79,6 +79,33 @@ SELECT ok(EXISTS (SELECT 1 FROM pg_publication_tables
 SELECT is(public.codex_manifest_schema()::jsonb #>> '{$defs,CodexBlock,properties,id,pattern}',
           '^[A-Za-z0-9_-]{1,64}$', 'embedded schema uses the section 2 block id pattern');
 SELECT hasnt_column('public', 'published_books', 'owner_id', 'published_books does not expose owner_id');
+
+-- pg_jsonschema itself (the explicit checks in codex_manifest_problem run first,
+-- so these call the schema directly to prove if/then, patterns and maxLength work).
+SELECT ok(extensions.jsonb_matches_schema(public.codex_manifest_schema(), public._t_manifest(jsonb_build_array(
+            public._t_block('w', 'widget', '', '{"properties": {"kind": "youtube", "video_id": "dQw4w9WgXcQ"}}')))),
+          'pg_jsonschema accepts a YouTube widget');
+SELECT ok(NOT extensions.jsonb_matches_schema(public.codex_manifest_schema(), public._t_manifest(jsonb_build_array(
+            public._t_block('w', 'widget', '', '{"properties": {"kind": "vimeo", "video_id": "dQw4w9WgXcQ"}}')))),
+          'pg_jsonschema if/then rejects a non-YouTube widget');
+SELECT ok(NOT extensions.jsonb_matches_schema(public.codex_manifest_schema(), public._t_manifest(jsonb_build_array(
+            public._t_block('w', 'widget', '', '{"properties": {"kind": "youtube", "video_id": "dQw4w9WgXcQ", "autoplay": 1}}')))),
+          'pg_jsonschema if/then rejects extra widget properties');
+SELECT ok(NOT extensions.jsonb_matches_schema(public.codex_manifest_schema(), public._t_manifest(jsonb_build_array(
+            public._t_block('w', 'widget', 'x', '{"properties": {"kind": "youtube", "video_id": "dQw4w9WgXcQ"}}')))),
+          'pg_jsonschema if/then rejects widget content');
+SELECT ok(extensions.jsonb_matches_schema(public.codex_manifest_schema(), public._t_manifest(jsonb_build_array(
+            public._t_block('p', 'p', 'x', '{"properties": {"kind": "vimeo"}}')))),
+          'pg_jsonschema: widget rules do not apply to other block types');
+SELECT ok(NOT extensions.jsonb_matches_schema(public.codex_manifest_schema(), public._t_manifest(jsonb_build_array(
+            public._t_block('i', 'image', '', '{"src": "https://evil.example/a.webp"}')))),
+          'pg_jsonschema enforces the image src pattern');
+SELECT ok(NOT extensions.jsonb_matches_schema(public.codex_manifest_schema(), public._t_manifest(jsonb_build_array(
+            public._t_block('a b')))),
+          'pg_jsonschema enforces the block id pattern');
+SELECT ok(NOT extensions.jsonb_matches_schema(public.codex_manifest_schema(), public._t_manifest(jsonb_build_array(
+            public._t_block('i', 'image', '', jsonb_build_object('src', 'assets/a.webp', 'alt', repeat('a', 501)))))),
+          'pg_jsonschema enforces alt maxLength');
 
 -- ---------------------------------------------------------------------------
 -- Parser commit (service_role)
