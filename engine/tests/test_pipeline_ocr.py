@@ -109,6 +109,10 @@ def fake_ocr(monkeypatch):
     monkeypatch.delenv("CODEX_OCR", raising=False)
     monkeypatch.setattr(extract, "_find_ocr_engine", lambda settings: (FAKE_ENGINE, ""))
     monkeypatch.setattr(extract, "_ocr_textpage_raw", fake_raw)
+    # The fake rawdict is not a reading of the page raster (other font, other layout in some
+    # tests), so re-measuring words on the raster would be meaningless here; that step is
+    # tested in test_ocr_structure.py.
+    monkeypatch.setattr(extract._OcrRaster, "of", classmethod(lambda cls, page, dpi: None))
     return state
 
 
