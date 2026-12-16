@@ -1,0 +1,42 @@
+/* Canvas styles that Tailwind utilities cannot express. */
+.codex-editable {
+  outline: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-height: 1.6em;
+  cursor: text;
+}
+.codex-editable:empty::before {
+  content: attr(data-placeholder);
+  color: var(--color-slate-500);
+  font-style: normal;
+  pointer-events: none;
+}
+.codex-editable a {
+  color: var(--color-indigo-700);
+  text-decoration: underline;
+}
+.codex-block {
+  /* Long books: skip layout and paint for blocks far off screen. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 3rem;
+}
+.codex-block:focus-visible {
+  outline: 3px solid var(--color-indigo-600);
+}
+.codex-block:focus-within .codex-editable:focus {
+  box-shadow: 0 0 0 2px var(--color-indigo-300);
+  border-radius: 4px;
+}
+.codex-hidden {
+  opacity: 0.55;
+  background: repeating-linear-gradient(135deg, transparent 0 10px, rgb(100 116 139 / 0.1) 10px 20px);
+}
+::highlight(codex-find) {
+  background-color: #fde68a;
+  color: inherit;
+}
+::highlight(codex-find-current) {
+  background-color: #f59e0b;
+  color: #111827;
+}
