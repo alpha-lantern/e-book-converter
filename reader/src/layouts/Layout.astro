@@ -8,6 +8,10 @@ interface Props {
 }
 
 const { title, description, keywords } = Astro.props;
+
+// Until launch the reader asks search engines not to index it (CONTRACTS section 6).
+// Set PUBLIC_NOINDEX=false at build time to allow indexing.
+const noindex = import.meta.env.PUBLIC_NOINDEX !== 'false';
 ---
 
 <html lang="en">
@@ -19,6 +23,7 @@ const { title, description, keywords } = Astro.props;
     <meta name="generator" content={Astro.generator} />
 
     <!-- SEO Injection -->
+    {noindex && <meta name="robots" content="noindex, nofollow" />}
     <title>{title}</title>
     {description && <meta name="description" content={description} />}
     {keywords && <meta name="keywords" content={keywords.join(', ')} />}

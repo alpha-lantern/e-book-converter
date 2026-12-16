@@ -1,4 +1,4 @@
-import type { CodexBlock } from '../types/codex';
+import type { CodexBlock } from '../types';
 
 /**
  * Turns the flat block list of a manifest into render units:

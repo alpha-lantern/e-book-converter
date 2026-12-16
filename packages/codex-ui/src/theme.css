@@ -1,0 +1,21 @@
+/*
+ * Design tokens used by @codex/ui's Tailwind classes (text-text-main,
+ * border-border-main, ...). Import after "tailwindcss" in the consumer's CSS:
+ *   @import "@codex/ui/theme.css";
+ * and add this package's sources: @source "<path to>/packages/codex-ui/src";
+ */
+@theme {
+  --color-bg-main: var(--color-gray-50);
+  --color-text-main: var(--color-gray-900);
+  --color-text-muted: var(--color-gray-600);
+  --color-border-main: var(--color-gray-200);
+}
+
+@variant dark (&:where(.dark, .dark *));
+
+.dark {
+  --color-bg-main: var(--color-gray-950);
+  --color-text-main: var(--color-gray-100);
+  --color-text-muted: var(--color-gray-400);
+  --color-border-main: var(--color-gray-800);
+}

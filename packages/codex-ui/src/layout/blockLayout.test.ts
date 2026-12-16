@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { CodexBlock } from '../types/codex';
+import type { CodexBlock } from '../types';
 import { buildList, groupBlocks, safeImageSrc } from './blockLayout';
 
 const bbox = { x0: 0, y0: 0, x1: 1, y1: 1 };
