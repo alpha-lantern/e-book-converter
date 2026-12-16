@@ -52,8 +52,13 @@ export function fromPostgrestError(err: unknown): BackendError {
       return new BackendError('rate_limited', 'Too many requests, try again later.');
     case '42501':
       return new BackendError('not_found', 'Not found or not allowed.');
-    default:
-      return new BackendError('unknown', message || 'Unexpected server error.');
+    default: {
+      // Raw server text (constraint, trigger or table names) stays out of the
+      // message; it is kept as `cause` for debugging only.
+      const out = new BackendError('unknown', 'Unexpected server error.');
+      if (message || code) Object.defineProperty(out, 'cause', { value: { code, message }, enumerable: false });
+      return out;
+    }
   }
 }
 

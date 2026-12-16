@@ -132,6 +132,43 @@ export class Autosaver {
     return this.inFlight;
   }
 
+  /**
+   * Saves everything pending and waits for it, including a follow-up save
+   * for changes made while a save was in flight. Resolves true when the
+   * server has the latest blocks, false when they could not be saved
+   * (conflict, invalid, signed out, offline...). Used before restoring a
+   * version or leaving the editor, so pending keystrokes are never dropped.
+   */
+  async settle(): Promise<boolean> {
+    // Each round either finishes a save or stops; the bound only guards
+    // against a user who keeps typing while we wait.
+    for (let round = 0; round < 10; round++) {
+      if (this.disposed) return !this.hasUnsavedChanges();
+      if (this.inFlight) {
+        await this.inFlight;
+        continue;
+      }
+      if (!this.hasUnsavedChanges()) return true;
+      const k = this.status.kind;
+      if (k === 'conflict' || k === 'failed') return false;
+      await this.flush();
+      if (this.inFlight) continue;
+      // flush() changed the status; read it again (TS keeps the earlier narrowing).
+      const after = (this.status as AutosaveStatus).kind;
+      if (after === 'retrying' || after === 'invalid' || after === 'conflict' || after === 'failed') return false;
+    }
+    return !this.hasUnsavedChanges();
+  }
+
+  /**
+   * Stops saving without sending what is pending. Call when the user chose
+   * to discard unsaved changes, so an unmount flush cannot send them later.
+   */
+  discard() {
+    this.latest = this.saved;
+    this.dispose();
+  }
+
   /** "Retry now" after a network or rate-limit error. */
   retryNow(): Promise<void> {
     if (this.status.kind !== 'retrying' && this.status.kind !== 'invalid') return Promise.resolve();

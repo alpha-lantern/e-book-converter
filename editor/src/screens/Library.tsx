@@ -174,7 +174,7 @@ export function Library() {
         onCancel={() => setPending(null)}
         onConfirm={confirmAction}
       >
-        <p>The book, all its versions and its original PDF are removed. This cannot be undone.</p>
+        <p>The book, all its versions, its images and its original PDF are removed. This cannot be undone.</p>
       </ConfirmDialog>
       <ConfirmDialog
         open={pending?.kind === 'reconvert'}

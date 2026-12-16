@@ -93,8 +93,77 @@ export function storagePathFromPdfUrl(url: string | null | undefined): string | 
   const marker = `/storage/v1/object/public/${RAW_PDFS}/`;
   const i = url.indexOf(marker);
   if (i < 0) return null;
-  const path = url.slice(i + marker.length).split(/[?#]/, 1)[0];
-  return path && !path.includes('..') ? decodeURIComponent(path) : null;
+  let path: string;
+  try {
+    path = decodeURIComponent(url.slice(i + marker.length).split(/[?#]/, 1)[0]);
+  } catch {
+    return null;
+  }
+  // Checked after decoding, so "%2e%2e" cannot smuggle a parent segment in.
+  if (!path || path.startsWith('/') || path.split('/').some((seg) => seg === '..' || seg === '.' || seg === '')) return null;
+  return path;
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** The subset of a supabase-js storage bucket that removeFolder needs. */
+export interface StorageBucketLike {
+  list(
+    path: string,
+    options: { limit: number; offset: number; sortBy: { column: string; order: string } },
+  ): PromiseLike<{ data: Array<{ name: string; id: string | null }> | null; error: unknown }>;
+  remove(paths: string[]): PromiseLike<{ data: unknown; error: unknown }>;
+}
+
+const LIST_PAGE = 1000;
+const REMOVE_BATCH = 1000;
+const MAX_FOLDER_DEPTH = 4;
+
+/** Every object path under `prefix` (no trailing slash), nested folders included. */
+export async function listFolder(bucket: StorageBucketLike, prefix: string, depth = 0): Promise<string[]> {
+  const out: string[] = [];
+  for (let offset = 0; ; offset += LIST_PAGE) {
+    const { data, error } = await bucket.list(prefix, { limit: LIST_PAGE, offset, sortBy: { column: 'name', order: 'asc' } });
+    if (error) throw error;
+    const items = data ?? [];
+    for (const item of items) {
+      if (!item.name || item.name === '.' || item.name === '..' || item.name.includes('/')) continue;
+      const path = `${prefix}/${item.name}`;
+      // Storage lists folders as entries without an id.
+      if (item.id == null) {
+        if (depth < MAX_FOLDER_DEPTH) out.push(...(await listFolder(bucket, path, depth + 1)));
+      } else {
+        out.push(path);
+      }
+    }
+    if (items.length < LIST_PAGE) return out;
+  }
+}
+
+/**
+ * Removes every object under `prefix` through the Storage API (SQL deletes on
+ * storage.objects are refused). Throws when anything is left afterwards, so
+ * the caller can keep the database row and let the user retry: a later call
+ * picks up where this one stopped.
+ */
+export async function removeFolder(bucket: StorageBucketLike, prefix: string): Promise<void> {
+  const paths = await listFolder(bucket, prefix);
+  for (let i = 0; i < paths.length; i += REMOVE_BATCH) {
+    const { error } = await bucket.remove(paths.slice(i, i + REMOVE_BATCH));
+    if (error) throw error;
+  }
+  // remove() skips objects the caller may not delete without an error, so check.
+  if (paths.length > 0 && (await listFolder(bucket, prefix)).length > 0) {
+    throw new Error('storage objects left after remove');
+  }
+}
+
+function fileRemovalError(err: unknown): BackendError {
+  return new BackendError(
+    isNetworkError(err) ? 'network' : 'unknown',
+    'delete_files_failed',
+    'Codex could not remove all of this book’s files, so the book was kept. Try deleting it again.',
+  );
 }
 
 export function createSupabaseBackend(opts: SupabaseBackendOptions): CodexBackend {
@@ -280,17 +349,24 @@ export function createSupabaseBackend(opts: SupabaseBackendOptions): CodexBacken
 
     async deleteBook(bookId) {
       const session = await currentSession();
+      const uid = session.user.id;
+      // Owner check first: the row lookup also rejects ids that are not uuids.
       const row = await ownBookRow(bookId, 'id, original_pdf_url');
-      const deleted = await q(() =>
-        client.from('books').delete().eq('id', bookId).eq('owner_id', session.user.id).select('id'),
-      );
-      if (!deleted || (deleted as unknown[]).length === 0) throw new BackendError('not_found', 'Book not found.');
-      // Best effort: the PDF is no longer needed. Images in book_images are
-      // service-role only and must be cleaned up server-side.
-      const path = storagePathFromPdfUrl(row.original_pdf_url);
-      if (path?.startsWith(`${session.user.id}/`)) {
-        await client.storage.from(RAW_PDFS).remove([path]).catch(() => undefined);
+      if (!UUID_RE.test(bookId)) throw new BackendError('not_found', 'Book not found.');
+      // Files first, row last: if a file cannot be removed the book stays,
+      // so the user can retry and nothing is orphaned without a handle.
+      try {
+        await removeFolder(client.storage.from(BOOK_IMAGES), `${uid}/${bookId}`);
+        const pdf = storagePathFromPdfUrl(row.original_pdf_url);
+        if (pdf?.startsWith(`${uid}/`)) {
+          const { error } = await client.storage.from(RAW_PDFS).remove([pdf]);
+          if (error) throw error;
+        }
+      } catch (err) {
+        throw fileRemovalError(err);
       }
+      const deleted = await q(() => client.from('books').delete().eq('id', bookId).eq('owner_id', uid).select('id'));
+      if (!deleted || (deleted as unknown[]).length === 0) throw new BackendError('not_found', 'Book not found.');
     },
 
     async uploadPdf(file, onProgress) {
@@ -402,7 +478,9 @@ export function createSupabaseBackend(opts: SupabaseBackendOptions): CodexBacken
 
     async resolveImageUrls(bookId, assetPrefix, srcs) {
       const session = await currentSession();
-      if (!ASSET_PREFIX_RE.test(assetPrefix)) return {};
+      // Both come from the URL or the server; keep the signed paths inside
+      // <owner>/<book>/<prefix>/ whatever they contain.
+      if (!UUID_RE.test(bookId) || !ASSET_PREFIX_RE.test(assetPrefix)) return {};
       const byPath = new Map<string, string>();
       for (const src of new Set(srcs)) {
         const m = IMAGE_SRC_RE.exec(src);

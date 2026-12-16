@@ -4,8 +4,7 @@
  *
  * Users are created through the local auth admin API (open sign-up, see
  * CONTRACTS section 6; the UI sign-up path has its own spec) and deleted after
- * the run. Locators follow roles/labels from the plan, not CSS, so they keep
- * working when agent C's markup changes.
+ * the run. Locators use the editor's roles and labels, not CSS.
  */
 import { readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
@@ -52,11 +51,11 @@ export { expect };
 
 /** Signs in through the editor's sign-in screen (email + password). */
 export async function signIn(page: Page, user: TestUser): Promise<void> {
-  await page.goto('/');
-  await page.getByLabel(/email/i).fill(user.email);
-  await page.getByLabel(/^password$/i).fill(user.password);
-  await page.getByRole('button', { name: /sign in|log in/i }).click();
-  await expect(page.getByRole('heading', { name: /books|library/i })).toBeVisible();
+  await page.goto('/sign-in');
+  await page.getByLabel('Email').fill(user.email);
+  await page.getByLabel('Password', { exact: true }).fill(user.password);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page.getByRole('heading', { name: 'Your books' })).toBeVisible();
 }
 
 export interface CreatedBook {

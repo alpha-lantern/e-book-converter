@@ -237,6 +237,56 @@ runContract('mock', async () => {
   };
 });
 
+// Delete semantics that need a way to inspect or break storage, which only
+// the mock offers. supabase.ts implements the same order (images, then the
+// PDF, then the row); its Storage helpers are covered in storageCleanup.test.ts.
+describe('deleteBook and the book’s files (mock)', () => {
+  let mock: MockBackend;
+  beforeEach(async () => {
+    mock = createMockBackend({ parseStepMs: 5, uploadStepMs: 1, autoProcessSeed: false });
+    await mock.auth.signIn(MOCK_DEMO_USER.email, MOCK_DEMO_USER.password);
+  });
+  afterEach(() => mock.debug.dispose());
+
+  it('removes every image of the book, and nothing of other books', async () => {
+    const { garden, bread } = mock.debug.seedIds;
+    expect(mock.debug.filesOf(garden).length).toBeGreaterThan(0);
+    const breadFiles = mock.debug.filesOf(bread);
+    await mock.deleteBook(garden);
+    expect(mock.debug.filesOf(garden)).toEqual([]);
+    expect(mock.debug.filesOf(bread)).toEqual(breadFiles);
+  });
+
+  it('removes the uploaded PDF and the images of every parse', async () => {
+    const book = await mock.uploadPdf(tinyPdf());
+    await vi.waitFor(async () => expect((await mock.getBook(book.id)).status).toBe('completed'));
+    expect(mock.debug.filesOf(book.id).some((f) => f.startsWith('raw_pdfs/'))).toBe(true);
+    await mock.deleteBook(book.id);
+    expect(mock.debug.filesOf(book.id)).toEqual([]);
+  });
+
+  it('keeps the book and its row when its files cannot be removed, and a retry succeeds', async () => {
+    const { garden } = mock.debug.seedIds;
+    mock.debug.failFileRemoval();
+    const err = await expectCode(mock.deleteBook(garden), 'unknown');
+    expect(err.detail).toMatch(/book was kept.*Try deleting it again/);
+    expect((await mock.listBooks()).some((x) => x.id === garden)).toBe(true);
+    expect((await mock.getManifest(garden)).version).toBeGreaterThan(0);
+    await mock.deleteBook(garden);
+    await expectCode(mock.getBook(garden), 'not_found');
+  });
+
+  it('refuses to delete another user’s book', async () => {
+    const { garden } = mock.debug.seedIds;
+    await mock.auth.signOut();
+    await mock.auth.signUp('other@example.com', 'another-long-password');
+    mock.debug.confirmEmail('other@example.com');
+    await mock.auth.signIn('other@example.com', 'another-long-password');
+    await expectCode(mock.deleteBook(garden), 'not_found');
+    expect(mock.debug.filesOf(garden).length).toBeGreaterThan(0);
+  });
+});
+
 const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
 if (env.CODEX_CONTRACT_SUPABASE === '1') {
   runContract('supabase', async () => {

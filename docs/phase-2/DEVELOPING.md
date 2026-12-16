@@ -85,15 +85,39 @@ npm run -w e2e test:list  # list specs without a stack
 The fixtures create two confirmed users per run through the local auth admin
 API, and delete them afterwards.
 
-| Spec | Covers | State |
-| --- | --- | --- |
-| `isolation.spec.ts` (API) | user B can't read A's book, versions or PDF, or re-queue it | runs now (stack only) |
-| `isolation.spec.ts` (UI) | B's library doesn't show A's book; a direct link shows "not found" | `fixme` until the editor exists |
-| `convert-edit.spec.ts` | sign in → upload → conversion → edit → save → reload → preview | `fixme` until the editor exists |
-| `signup.spec.ts` | open sign-up, email confirmation through Mailpit, weak password rejected | `fixme` until the editor exists |
+| Spec | Covers |
+| --- | --- |
+| `isolation.spec.ts` (API) | user B can't read A's book, versions, PDF or images, save over it, or re-queue it |
+| `isolation.spec.ts` (UI) | B's library doesn't show A's book; a direct link shows "Book not found" |
+| `convert-edit.spec.ts` | sign in → upload → conversion → edit → autosave → reload → restore (with keystrokes typed just before it) → preview → delete (versions, PDF and images gone) |
+| `signup.spec.ts` | open sign-up (email confirmation through Mailpit when it is on), sign out and in again; weak password rejected |
 
-When the editor lands, remove `test.fixme` and adjust the role and label
-locators to the real screens. Keep using roles and labels, not CSS selectors.
+No spec is `fixme` any more. The editor that Playwright starts gets
+`VITE_CODEX_PARSE_MODE=local`, so uploads call `request_parse()` and
+`./dev worker` converts them. Keep locators on roles and labels, not CSS
+selectors.
+
+## 4b. Unsaved changes in the editor
+
+Autosave waits 1.5 s after the last change. Before anything that would throw
+the canvas away, the editor saves what is pending and waits for it
+(`Autosaver.settle()`):
+
+- **Restoring a version:** pending edits are saved first (as an edit version),
+  then the restore runs with the new revision.
+- **Leaving through the app:** the "Library" back link, the "Codex" header link
+  and "Sign out" wait for the save (`app/LeaveGuard.tsx`). The app uses a
+  declarative `<BrowserRouter>`, so react-router's `useBlocker` is not
+  available; other in-app links must call `useLeaveGuard().confirmLeave()`
+  before they navigate.
+- **When the save fails** (conflict, invalid manifest, offline, signed out),
+  a dialog asks whether to discard the changes. Cancel keeps the user in the
+  editor with the changes; "Discard" drops them.
+- **Closing or reloading the tab:** the browser's own "leave site?" warning
+  appears while changes are unsaved (`beforeunload`), and a save is sent.
+- **Browser back/forward** is not intercepted. The canvas sends the pending
+  save when it unmounts, without waiting or asking; if that save fails, the
+  changes are lost.
 
 ## 5. CI
 

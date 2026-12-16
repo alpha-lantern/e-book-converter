@@ -1,5 +1,6 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { setSelectionOffsets } from '../canvas/inline';
 import { renderApp, testBackend } from '../test/render';
 
 async function openGarden(backend = testBackend({ signedIn: true })) {
@@ -132,5 +133,109 @@ describe('editor', () => {
     await waitFor(() => expect(sw).toHaveAttribute('aria-checked', 'true'));
     expect((await backend.getBook(backend.debug.seedIds.garden)).enhancerConsent).toBe(true);
     expect((await backend.getBook(backend.debug.seedIds.bread)).enhancerConsent).toBe(false);
+  });
+
+  // Typing into contenteditable in jsdom is slow on loaded machines.
+  describe('unsaved changes', { timeout: 30_000 }, () => {
+    const p1 = () => document.querySelector('[data-editable-for="g-ch1-p1"]') as HTMLElement;
+
+    /** Types at the end of a paragraph; the 1.5 s autosave has not fired yet. */
+    async function typeInBook(user: ReturnType<typeof userEvent.setup>, text: string) {
+      const el = p1();
+      act(() => el.focus());
+      setSelectionOffsets(el, el.textContent!.length, el.textContent!.length);
+      await user.keyboard(text);
+      expect(screen.getByTestId('save-state')).toHaveTextContent('Unsaved changes');
+    }
+
+    async function chooseRestore(user: ReturnType<typeof userEvent.setup>) {
+      await user.click(screen.getByRole('button', { name: /^Version \d/ }));
+      await user.click(screen.getByRole('button', { name: 'Restore version 1' }));
+      await user.click(within(screen.getByRole('dialog', { name: 'Restore version 1?' })).getByRole('button', { name: 'Restore' }));
+    }
+
+    it('saves keystrokes typed just before a restore, then restores', async () => {
+      const user = userEvent.setup();
+      const backend = testBackend({ signedIn: true });
+      const bookId = backend.debug.seedIds.garden;
+      await openGarden(backend);
+      await typeInBook(user, ' Typed late.');
+      await chooseRestore(user);
+      // The edit went in as version 3 first, so restoring made version 4.
+      expect(await screen.findByText('Version 1 was restored as version 4.', {}, { timeout: 10_000 })).toBeInTheDocument();
+      const versions = await backend.listVersions(bookId);
+      expect(versions.map((v) => [v.version, v.source])).toEqual([[4, 'revert'], [3, 'edit'], [2, 'edit'], [1, 'parse']]);
+      const kept = (await backend.getManifest(bookId, 3)).manifest.blocks?.find((b) => b.id === 'g-ch1-p1');
+      expect(kept?.content).toMatch(/Typed late\.$/);
+    });
+
+    it('asks before discarding changes that cannot be saved, and keeps them on cancel', async () => {
+      const user = userEvent.setup();
+      const backend = testBackend({ signedIn: true });
+      const bookId = backend.debug.seedIds.garden;
+      await openGarden(backend);
+      await typeInBook(user, ' Mine.');
+      backend.debug.touchRevision(bookId); // another tab saved: this save will conflict
+      await chooseRestore(user);
+      const prompt = await screen.findByRole('dialog', { name: 'Your latest changes are not saved' }, { timeout: 10_000 });
+      await user.click(within(prompt).getByRole('button', { name: 'Cancel' }));
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(p1().textContent).toMatch(/Mine\.$/);
+      expect((await backend.listVersions(bookId)).some((v) => v.source === 'revert')).toBe(false);
+    });
+
+    it('restores after the user agrees to discard unsaved changes', async () => {
+      const user = userEvent.setup();
+      const backend = testBackend({ signedIn: true });
+      const bookId = backend.debug.seedIds.garden;
+      await openGarden(backend);
+      await typeInBook(user, ' Mine.');
+      backend.debug.failNext('not_authenticated'); // the save fails for good
+      await chooseRestore(user);
+      const prompt = await screen.findByRole('dialog', { name: 'Your latest changes are not saved' }, { timeout: 10_000 });
+      await user.click(within(prompt).getByRole('button', { name: 'Discard them and restore' }));
+      expect(await screen.findByText('Version 1 was restored as version 3.', {}, { timeout: 10_000 })).toBeInTheDocument();
+      expect(p1().textContent).not.toMatch(/Mine\.$/);
+      expect((await backend.listVersions(bookId)).map((v) => v.source)).toEqual(['revert', 'edit', 'parse']);
+    });
+
+    it('saves pending changes before going back to the library', async () => {
+      const user = userEvent.setup();
+      const backend = testBackend({ signedIn: true });
+      const bookId = backend.debug.seedIds.garden;
+      await openGarden(backend);
+      await typeInBook(user, ' Before leaving.');
+      await user.click(screen.getByRole('link', { name: 'Back to your books' }));
+      expect(await screen.findByRole('heading', { name: 'Your books' }, { timeout: 10_000 })).toBeInTheDocument();
+      const block = (await backend.getManifest(bookId)).manifest.blocks?.find((b) => b.id === 'g-ch1-p1');
+      expect(block?.content).toMatch(/Before leaving\.$/);
+    });
+
+    it('asks before leaving when changes cannot be saved', async () => {
+      const user = userEvent.setup();
+      const backend = testBackend({ signedIn: true });
+      await openGarden(backend);
+      await typeInBook(user, ' Mine.');
+      backend.debug.touchRevision(backend.debug.seedIds.garden);
+      await user.click(screen.getByRole('link', { name: 'Codex' }));
+      const prompt = await screen.findByRole('dialog', { name: 'Your latest changes are not saved' }, { timeout: 10_000 });
+      await user.click(within(prompt).getByRole('button', { name: 'Cancel' }));
+      expect(screen.queryByRole('heading', { name: 'Your books' })).not.toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Sign out' }));
+      await user.click(within(await screen.findByRole('dialog', {}, { timeout: 10_000 })).getByRole('button', { name: 'Discard them and leave' }));
+      expect(await screen.findByRole('heading', { name: /sign in/i }, { timeout: 10_000 })).toBeInTheDocument();
+    });
+
+    it('warns before the page unloads while changes are unsaved', async () => {
+      const user = userEvent.setup();
+      await openGarden();
+      const clean = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(clean);
+      expect(clean.defaultPrevented).toBe(false);
+      await typeInBook(user, ' x');
+      const dirty = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(dirty);
+      expect(dirty.defaultPrevented).toBe(true);
+    });
   });
 });

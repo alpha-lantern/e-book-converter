@@ -50,6 +50,21 @@ describe('library', () => {
     expect(screen.getByText('“Weeknight Bread Notes” was deleted.')).toBeInTheDocument();
   });
 
+  it('keeps the book and shows a retryable error when its files cannot be removed', async () => {
+    const user = userEvent.setup();
+    const { backend } = renderApp('/');
+    await screen.findByRole('heading', { name: 'Weeknight Bread Notes' });
+    backend.debug.failFileRemoval();
+    await user.click(within(card('Weeknight Bread Notes')).getByRole('button', { name: 'Delete' }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete book' }));
+    expect(await screen.findByText(/could not remove all of this book’s files, so the book was kept/, {}, { timeout: 10_000 })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Weeknight Bread Notes' })).toBeInTheDocument();
+    // Retrying works.
+    await user.click(within(card('Weeknight Bread Notes')).getByRole('button', { name: 'Delete' }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete book' }));
+    await waitFor(() => expect(screen.queryByRole('heading', { name: 'Weeknight Bread Notes' })).not.toBeInTheDocument());
+  });
+
   it('explains that converting again makes a new version without merging edits', async () => {
     const user = userEvent.setup();
     renderApp('/');
