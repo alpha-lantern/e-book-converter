@@ -133,23 +133,23 @@ SELECT ok(EXISTS (SELECT 1 FROM pg_policies
 -- anon: deletes nothing (no policy; may also lack the privilege).
 SET LOCAL ROLE anon;
 SELECT set_config('request.jwt.claims', '{"role":"anon"}', true);
-SELECT is((WITH d AS (DELETE FROM storage.objects WHERE bucket_id = 'book_images' RETURNING 1)
-           SELECT count(*)::int FROM d), 0, 'anon deletes no book_images objects');
+WITH d AS (DELETE FROM storage.objects WHERE bucket_id = 'book_images' RETURNING 1)
+SELECT is(count(*)::int, 0, 'anon deletes no book_images objects') FROM d;
 
 -- A deletes one own object, and tries B's.
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claims',
                   '{"sub":"11111111-1111-4111-8111-111111111111","role":"authenticated"}', true);
-SELECT is((WITH d AS (DELETE FROM storage.objects
+WITH d AS (DELETE FROM storage.objects
                        WHERE bucket_id = 'book_images'
                          AND name = '22222222-2222-4222-8222-222222222222/bbbbbbbb-0000-4000-8000-0000000000b1/p1/c.webp'
                       RETURNING 1)
-           SELECT count(*)::int FROM d), 0, 'owner cannot delete another user''s object');
-SELECT is((WITH d AS (DELETE FROM storage.objects
+SELECT is(count(*)::int, 0, 'owner cannot delete another user''s object') FROM d;
+WITH d AS (DELETE FROM storage.objects
                        WHERE bucket_id = 'book_images'
                          AND name LIKE '11111111-1111-4111-8111-111111111111/aaaaaaaa-0000-4000-8000-0000000000a1/%'
                       RETURNING 1)
-           SELECT count(*)::int FROM d), 2, 'owner deletes the objects of their own book folder');
+SELECT is(count(*)::int, 2, 'owner deletes the objects of their own book folder') FROM d;
 SELECT throws_ok($$
   INSERT INTO storage.objects (bucket_id, name)
   VALUES ('book_images', '11111111-1111-4111-8111-111111111111/aaaaaaaa-0000-4000-8000-0000000000a1/p1/new.webp')
