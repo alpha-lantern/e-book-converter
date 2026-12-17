@@ -75,4 +75,23 @@ describe('ReadingView', () => {
     expect(html).toContain('aria-label="Play video: Demo"');
     expect(html).not.toContain('<iframe');
   });
+
+  it('shows only relative images under the publication when relativeAssetsOnly is set', () => {
+    const base = 'https://proj.supabase.co/storage/v1/object/public/published/b1/p1/';
+    const html = renderToStaticMarkup(
+      <ReadingView
+        blocks={[
+          b('image', '', { src: 'assets/a.webp' }),
+          b('image', '', { src: 'https://cdn.example.com/b.webp' }),
+          b('image', '', { src: '../c.webp' }),
+        ]}
+        chapters={[]}
+        assetBaseUrl={base}
+        relativeAssetsOnly
+      />,
+    );
+    expect(html).toContain(`src="${base}assets/a.webp"`);
+    expect(html).not.toContain('cdn.example.com');
+    expect(html).not.toContain('c.webp');
+  });
 });

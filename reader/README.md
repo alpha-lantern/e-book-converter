@@ -2,7 +2,7 @@
 
 The reader renders a Codex Manifest (the JSON produced by the Python parser in `../engine`) as a reflowable, SEO-friendly web book that can be installed as an offline PWA.
 
-Stack: Astro 6 (static output) with React islands, Tailwind CSS 4, nanostores for shared state, and `@vite-pwa/astro` for the service worker.
+Stack: Astro 6 with React islands, Tailwind CSS 4, nanostores for shared state. Two build targets: the static single-book site (`npm run build`, `@vite-pwa/astro` for the service worker) and the hosted reader for published books on Cloudflare (`npm run build:hosted`, `/b/<slug>`, see [`docs/phase-3/READER.md`](../docs/phase-3/READER.md)).
 
 ## Running locally
 
@@ -33,21 +33,25 @@ Build with `PUBLIC_NOINDEX=false` to turn all three off.
 | :--- | :--- |
 | `npm run dev` | Start the dev server at `localhost:4321` |
 | `npm run build` | Build the static site to `./dist/` |
+| `npm run build:hosted` | Build the hosted reader (Cloudflare Workers) to `./dist/client` + `./dist/server` |
 | `npm run preview` | Serve the production build locally |
 | `npm run check` | Type-check the project (being added in the current stabilization pass) |
 
 ## Where the manifest comes from
 
-- **`/` (index)**: rendered at build time from `PUBLIC_MANIFEST_URL` if set, otherwise from the bundled manifest: `src/fixtures/local_manifest.json` when it exists, else `src/fixtures/mock_manifest.json` (see `src/utils/bundledManifest.ts`). The preview page uses the same bundled manifest as its initial content.
-- **`/preview?book_id=<uuid>`**: fetches the manifest at runtime from the `codex_manifests` table through Supabase's REST API, using `PUBLIC_SUPABASE_URL` and `PUBLIC_SUPABASE_ANON_KEY`. With the anon key, Row Level Security only exposes manifests of published books.
+- **`/` (index)**: rendered at build time from `PUBLIC_MANIFEST_URL` if set, otherwise from the bundled manifest: `src/fixtures/local_manifest.json` when it exists, else `src/fixtures/mock_manifest.json` (see `src/utils/bundledManifest.ts`).
+- **`/b/<slug>/`** (hosted build only): a published book's frozen copy, fetched on request with `get_published_book` through Supabase REST (`PUBLIC_SUPABASE_URL`, `PUBLIC_SUPABASE_ANON_KEY`). Each book has its own web app manifest and offline service worker. See [`docs/phase-3/READER.md`](../docs/phase-3/READER.md).
 
-Set these in a local `.env` file inside `reader/` (Astro only exposes `PUBLIC_*` variables to the client). Never put a service-role key here.
+Set these in a local `.env` file inside `reader/` (see `.env.example`). Never put a service-role key here.
 
 ## Layout
 
 ```text
 src/
-├── pages/          index.astro (static), preview.astro (live preview), test pages
+├── pages/          index.astro (static), test pages
+├── hosted/         /b/<slug> page, its manifest.webmanifest and sw.js (hosted build only)
+├── server/         get_published_book client, head tags, web manifest, service worker builder
+├── sw/             the per-book service worker (pure helpers + event handlers)
 ├── components/     DynamicReader.tsx + ReadingView.tsx (the live renderer), navigation and sidebar islands
 │   ├── blocks/     Heading, Paragraph, BookImage, Widget
 │   └── widgets/    YouTubeEmbed (the only widget implemented so far)

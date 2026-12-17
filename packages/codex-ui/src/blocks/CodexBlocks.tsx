@@ -34,6 +34,27 @@ export function assetBaseResolver(assetBase?: string): ResolveImageSrc {
   return (src) => safeImageSrc(src, assetBase);
 }
 
+/**
+ * Strict resolver for published books: only manifest-relative paths
+ * ("assets/x.webp", "./assets/x.webp") are shown, always under `assetBase`.
+ * Absolute URLs, root-relative paths, protocol-relative URLs and `..`
+ * segments are dropped, so a manifest can never point an image outside the
+ * publication's folder. `assetBase` must be an absolute https (or loopback
+ * http) URL; anything else yields a resolver that drops every image.
+ */
+export function relativeAssetResolver(assetBase: string): ResolveImageSrc {
+  const base = safeImageSrc(assetBase);
+  if (!base || !/^https?:\/\//.test(base)) return () => null;
+  return (src) => {
+    if (typeof src !== 'string') return null;
+    const value = src.trim();
+    // Reject anything with a scheme, and root- or protocol-relative paths.
+    if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(value) || value.startsWith('/')) return null;
+    const resolved = safeImageSrc(value, base);
+    return resolved && resolved.startsWith(base.replace(/\/+$/, '') + '/') ? resolved : null;
+  };
+}
+
 export function isHiddenBlock(block: CodexBlock): boolean {
   const props = block.properties;
   return Boolean(props && typeof props === 'object' && props.hidden === true);

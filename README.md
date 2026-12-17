@@ -64,7 +64,7 @@ The hosted parse workflow installs Tesseract with English and Spanish. A book wh
    ▼
  Postgres: codex_manifests.manifest_data (JSONB)
    │
-   ├──► Astro reader /preview?book_id=...  (live preview via Supabase REST)
+   ├──► publish → hosted reader /b/<slug> (frozen copy, docs/phase-3/READER.md)
    └──► ./dev export → static build zipped as an offline PWA (book_export.zip)
 ```
 

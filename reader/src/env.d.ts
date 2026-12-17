@@ -1,7 +1,7 @@
 interface ImportMetaEnv {
-  /** Supabase project URL used by the live preview (e.g. https://<project-ref>.supabase.co). */
+  /** Supabase project URL (e.g. https://<project-ref>.supabase.co). Hosted target: get_published_book and public images. */
   readonly PUBLIC_SUPABASE_URL?: string;
-  /** Supabase anon/publishable key (browser-safe; access is governed by RLS). */
+  /** Supabase anon/publishable key (browser-safe; access is governed by RLS and the RPC's grants). */
   readonly PUBLIC_SUPABASE_ANON_KEY?: string;
   /** Optional URL of a manifest to render at build time instead of the bundled fixture. */
   readonly PUBLIC_MANIFEST_URL?: string;
@@ -12,3 +12,6 @@ interface ImportMetaEnv {
 interface ImportMeta {
   readonly env: ImportMetaEnv;
 }
+
+/** True in the static build (reader-wide PWA), false in the hosted target. Set in astro.config.mjs. */
+declare const __CODEX_STATIC_PWA__: boolean;

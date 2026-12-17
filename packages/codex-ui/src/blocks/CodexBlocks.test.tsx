@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { CodexBlock } from '../types';
-import { CodexBlocks, assetBaseResolver } from './CodexBlocks';
+import { CodexBlocks, assetBaseResolver, relativeAssetResolver } from './CodexBlocks';
 import type { CodexBlocksProps } from './CodexBlocks';
-import { isValidYouTubeId, youTubeWidgetOf } from '../widgets/YouTubeEmbed';
+import { isValidYouTubeId, youTubeEmbedUrl, youTubeWidgetOf } from '../widgets/YouTubeEmbed';
 
 const bbox = { x0: 0, y0: 0, x1: 0, y1: 0 };
 let n = 0;
@@ -144,5 +144,42 @@ describe('resolveImageSrc', () => {
     expect(resolve('assets/abc.webp')).toBe('/local-assets/assets/abc.webp');
     expect(resolve('../secret.webp')).toBeNull();
     expect(render([image()], { resolveImageSrc: resolve })).toContain('src="/local-assets/assets/abc.webp"');
+  });
+});
+
+describe('relativeAssetResolver', () => {
+  const base = 'https://x.supabase.co/storage/v1/object/public/published/b1/p1/';
+  const resolve = relativeAssetResolver(base);
+
+  it('resolves manifest-relative paths under the base', () => {
+    expect(resolve('assets/a.webp')).toBe(`${base}assets/a.webp`);
+    expect(resolve('./assets/a.webp')).toBe(`${base}assets/a.webp`);
+  });
+
+  it.each([
+    'https://evil.example/a.webp',
+    'http://127.0.0.1/a.webp',
+    '//evil.example/a.webp',
+    '/assets/a.webp',
+    '../other/assets/a.webp',
+    'assets/../../x.webp',
+    'assets/%2e%2e/x.webp',
+    'javascript:alert(1)',
+    'data:image/png;base64,AAAA',
+    'assets\\a.webp',
+    '',
+  ])('drops %s', (src) => {
+    expect(resolve(src)).toBeNull();
+  });
+
+  it('drops everything when the base is not an absolute http(s) URL', () => {
+    expect(relativeAssetResolver('/local')('assets/a.webp')).toBeNull();
+    expect(relativeAssetResolver('javascript:x')('assets/a.webp')).toBeNull();
+  });
+});
+
+describe('youTubeEmbedUrl', () => {
+  it('uses the privacy-enhanced youtube-nocookie host', () => {
+    expect(youTubeEmbedUrl('dQw4w9WgXcQ')).toBe('https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1&rel=0');
   });
 });

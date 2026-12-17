@@ -5,7 +5,7 @@
  * their Tailwind `@source` (docs/phase-2/CONTRACTS.md, section 1).
  */
 export * from './blocks/CodexBlocks';
-export { YouTubeEmbed, isValidYouTubeId, youTubeWidgetOf } from './widgets/YouTubeEmbed';
+export { YouTubeEmbed, isValidYouTubeId, youTubeEmbedUrl, youTubeWidgetOf } from './widgets/YouTubeEmbed';
 export type { YouTubeWidget } from './widgets/YouTubeEmbed';
 export { buildList, groupBlocks, safeImageSrc } from './layout/blockLayout';
 export type { ListItemNode, ListNode, RenderUnit } from './layout/blockLayout';

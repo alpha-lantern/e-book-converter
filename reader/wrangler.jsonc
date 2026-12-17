@@ -1,0 +1,8 @@
+// Cloudflare Workers settings for the hosted reader (npm run build:hosted).
+// The Astro adapter fills in `main` and the static assets binding at build time.
+// Deploy steps: docs/phase-3/READER.md.
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "codex-reader",
+  "compatibility_date": "2026-04-15"
+}

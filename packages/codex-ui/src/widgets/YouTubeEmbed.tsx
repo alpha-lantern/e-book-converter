@@ -50,6 +50,14 @@ function PlayIcon() {
 }
 
 /**
+ * Player URL for a video id. Uses the privacy-enhanced youtube-nocookie host:
+ * the reader's CSP allows only this frame origin (phase-3 CONTRACTS section 7).
+ */
+export function youTubeEmbedUrl(videoId: string): string {
+  return `https://www.youtube-nocookie.com/embed/${encodeURIComponent(videoId)}?autoplay=1&rel=0`;
+}
+
+/**
  * Click-to-load YouTube player: shows the thumbnail and only creates the
  * iframe (and so loads the player) after the reader clicks or presses Enter/Space.
  */
@@ -60,7 +68,7 @@ export function YouTubeEmbed({ videoId, title = DEFAULT_TITLE, style }: YouTubeE
   const camelStyle = snakeToCamel(style ?? undefined);
 
   const thumbnailUrl = `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
-  const embedUrl = `https://www.youtube.com/embed/${videoId}?autoplay=1&rel=0`;
+  const embedUrl = youTubeEmbedUrl(videoId);
 
   if (isLoaded) {
     return (

@@ -5,13 +5,26 @@ interface Props {
   title: string;
   description?: string;
   keywords?: string[];
+  /** Absolute canonical URL. */
+  canonical?: string;
+  /** Open Graph `<meta property>` tags. */
+  og?: Array<{ property: string; content: string }>;
+  /** Web app manifest of the page (published books have their own). */
+  manifest?: string;
 }
 
-const { title, description, keywords } = Astro.props;
+const { title, description, keywords, canonical, og = [], manifest } = Astro.props;
 
 // Until launch the reader asks search engines not to index it (CONTRACTS section 6).
 // Set PUBLIC_NOINDEX=false at build time to allow indexing.
 const noindex = import.meta.env.PUBLIC_NOINDEX !== 'false';
+
+// Blocks set style attributes (aspect ratios, manifest styles). Astro's CSP keeps
+// <style> elements to its own hashes; attributes need their own directive, which
+// security.csp.directives does not accept (nor does the type below), so it is
+// added here. <style> elements and scripts keep Astro's hash-based policy.
+type CspDirective = Parameters<NonNullable<typeof Astro.csp>['insertDirective']>[0];
+Astro.csp?.insertDirective("style-src-attr 'unsafe-inline'" as CspDirective);
 ---
 
 <html lang="en">
@@ -27,11 +40,16 @@ const noindex = import.meta.env.PUBLIC_NOINDEX !== 'false';
     <title>{title}</title>
     {description && <meta name="description" content={description} />}
     {keywords && <meta name="keywords" content={keywords.join(', ')} />}
+    {canonical && <link rel="canonical" href={canonical} />}
+    {og.map((tag) => <meta property={tag.property} content={tag.content} />)}
+    {manifest && <link rel="manifest" href={manifest} />}
 
-    <script is:inline>
-      if ('serviceWorker' in navigator) {
+    <script>
+      // The reader-wide PWA exists only in the static build; published books
+      // (/b/<slug>) register their own worker. __CODEX_STATIC_PWA__ comes from astro.config.mjs.
+      if (__CODEX_STATIC_PWA__ && 'serviceWorker' in navigator) {
         window.addEventListener('load', () => {
-          navigator.serviceWorker.register('/sw.js');
+          navigator.serviceWorker.register('/sw.js').catch(() => {});
         });
       }
     </script>
