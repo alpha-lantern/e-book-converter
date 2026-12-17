@@ -19,7 +19,8 @@ def test_codex_block_creation_valid():
         bbox=bbox
     )
     
-    assert isinstance(block.id, UUID)
+    assert isinstance(block.id, str)
+    assert UUID(block.id).version == 4
     assert block.type == CodexBlockType.H1
     assert block.content == "Chapter 1"
     # style should be an empty CodexStyle model (all None)
@@ -41,8 +42,70 @@ def test_codex_block_default_id():
         bbox=bbox
     )
     
-    assert isinstance(block1.id, UUID)
+    assert isinstance(block1.id, str)
     assert block1.id != block2.id
+
+
+BBOX0 = {"x0": 0, "y0": 0, "x1": 0, "y1": 0}
+
+
+@pytest.mark.parametrize("block_id", [
+    "b-a1B2c3D4e5",                            # editor ids (CONTRACTS.md section 2)
+    "b-__--__--__",
+    "3f1c0c2e-6d1a-4c55-9a3e-0c0de7f1c5a1",    # parser UUIDs in existing manifests
+    "3F1C0C2E-6D1A-4C55-9A3E-0C0DE7F1C5A1",
+    "x",
+    "a" * 64,
+])
+def test_codex_block_accepts_contract_ids(block_id):
+    block = CodexBlock.model_validate({"id": block_id, "type": "p", "content": "", "bbox": BBOX0})
+    assert block.id == block_id
+    assert json.loads(block.model_dump_json())["id"] == block_id
+
+
+@pytest.mark.parametrize("block_id", ["", "a" * 65, "b c", "b/1", "b.1", "é", "a\n", "<x>"])
+def test_codex_block_rejects_ids_outside_contract(block_id):
+    with pytest.raises(ValidationError):
+        CodexBlock.model_validate({"id": block_id, "type": "p", "content": "", "bbox": BBOX0})
+
+
+def test_codex_block_uuid_object_is_stored_as_string():
+    raw = uuid4()
+    block = CodexBlock(id=raw, type=CodexBlockType.P, content="", bbox=CodexBBox(**BBOX0))
+    assert block.id == str(raw)
+
+
+def test_generated_block_ids_match_contract_pattern():
+    import re
+    from codex_engine.models import BLOCK_ID_PATTERN, new_block_id
+    assert BLOCK_ID_PATTERN == "^[A-Za-z0-9_-]{1,64}$"
+    for _ in range(50):
+        assert re.fullmatch(BLOCK_ID_PATTERN, new_block_id())
+
+
+def test_manifest_with_editor_ids_round_trips():
+    data = {
+        "meta": {"title": "T", "author": "A", "base_size": 12},
+        "blocks": [
+            {"id": "b-a1B2c3D4e5", "type": "p", "content": "x", "bbox": BBOX0},
+            {"id": "3f1c0c2e-6d1a-4c55-9a3e-0c0de7f1c5a1", "type": "p", "content": "y", "bbox": BBOX0},
+            {"type": "p", "content": "z", "bbox": BBOX0},
+        ],
+    }
+    manifest = CodexManifest.model_validate(data)
+    assert manifest.block_map["b-a1B2c3D4e5"].content == "x"
+    # Lookups by uuid.UUID still work for parser ids.
+    assert manifest.block_map[UUID("3f1c0c2e-6d1a-4c55-9a3e-0c0de7f1c5a1")].content == "y"
+    reloaded = CodexManifest.model_validate_json(manifest.model_dump_json())
+    assert [b.id for b in reloaded.blocks] == [b.id for b in manifest.blocks]
+
+
+def test_schema_block_id_uses_contract_pattern():
+    schema = CodexManifest.model_json_schema()
+    id_schema = schema["$defs"]["CodexBlock"]["properties"]["id"]
+    assert id_schema["type"] == "string"
+    assert id_schema["pattern"] == "^[A-Za-z0-9_-]{1,64}$"
+    assert "format" not in id_schema
 
 def test_codex_block_invalid_type():
     """Test that invalid block types raise ValidationError."""

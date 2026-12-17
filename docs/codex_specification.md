@@ -49,7 +49,7 @@ The atomic unit of content.
 
 | Property | Type | Description |
 | :--- | :--- | :--- |
-| `id` | `UUID` | Unique identifier (V4). |
+| `id` | `string` | Unique block id: 1-64 chars of `[A-Za-z0-9_-]`. The parser generates UUID4 strings; the editor generates `b-<10 chars>`. |
 | `type` | `CodexBlockType` | Enum: `h1`-`h6`, `p`, `li`, `caption`, `image`, `widget`. The v2 parser emits all of these except `widget`; the legacy v1 parser emits only `h1`-`h3` and `p`. |
 | `content` | `str` | Block text with inline markdown (`**bold**`, `*italic*`). For `image` blocks, the same text as `alt`. |
 | `page` | `int` | 1-based source PDF page number. |
@@ -123,7 +123,7 @@ The legacy v1 parser (`--pipeline v1`) uses a **generator-based extraction layer
 ## 4. Performance Optimizations
 
 ### O(1) Block Lookups
-The `CodexManifest` exposes a runtime-only `block_map` property: a read-only mapping for O(1) lookup of a block by its UUID. It is backed by a private, self-healing id→index cache (rebuilt once if `blocks` changed) and is **not** part of the serialized JSON or the JSON Schema.
+The `CodexManifest` exposes a runtime-only `block_map` property: a read-only mapping for O(1) lookup of a block by its id (a `uuid.UUID` key is accepted too). It is backed by a private, self-healing id→index cache (rebuilt once if `blocks` changed) and is **not** part of the serialized JSON or the JSON Schema.
 
 ### Typed Styles
 Styles are enforced via the `CodexStyle` model rather than arbitrary dictionaries, so validation happens at the parser level and every style key is known in advance.
