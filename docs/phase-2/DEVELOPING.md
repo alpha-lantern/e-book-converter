@@ -71,6 +71,9 @@ The editor reads the local stack URL and anon key from its own Vite env (see
 `editor/README` when it lands). `./dev e2e` passes `VITE_SUPABASE_URL` and
 `VITE_SUPABASE_ANON_KEY` to the editor it starts.
 
+Phase 3 adds `VITE_READER_URL` (the hosted reader's origin, for published-book links) and the publish
+flow; see [../phase-3/EDITOR.md](../phase-3/EDITOR.md).
+
 ## 4. End-to-end tests (`./dev e2e`)
 
 Playwright, in the `e2e` workspace:

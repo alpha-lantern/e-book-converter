@@ -14,8 +14,10 @@ import {
   type BookStatus,
   type BookSummary,
   type CodexBackend,
+  type CoverSource,
   type EditableBookFields,
   type LoadedManifest,
+  type PublicationInfo,
   type SaveResult,
   type Session,
   type UploadProgress,
@@ -24,7 +26,8 @@ import {
 } from './backend';
 import { ASSET_PREFIX_RE, IMAGE_SRC_RE } from './manifestRules';
 import { safeErrorLog } from './messages';
-import { fromAuthError, fromHttpStatus, fromPostgrestError, isNetworkError } from './supabaseErrors';
+import { coverFilesProblem, invalidSlugError, isPublicationBehind, slugProblem } from './publishRules';
+import { fromAuthError, fromFunctionError, fromHttpStatus, fromPostgrestError, isNetworkError } from './supabaseErrors';
 import { fileProblemMessage, findFileProblem, sanitizeName, titleFromFileName } from './uploadRules';
 
 export interface SupabaseBackendOptions {
@@ -40,11 +43,13 @@ const RAW_PDFS = 'raw_pdfs';
 const BOOK_IMAGES = 'book_images';
 const SIGNED_URL_TTL_S = 3600;
 
-const SUMMARY_COLS = 'id, title, slug, status, status_detail, error_log, is_published, current_version, updated_at';
+const SUMMARY_COLS =
+  'id, owner_id, title, slug, status, status_detail, error_log, is_published, current_version, updated_at, parsed_cover_prefix, custom_cover_id, current_publication';
 const DETAIL_COLS = `${SUMMARY_COLS}, description, author, seo_title, seo_description, seo_tags, enhancer_consent`;
 
 interface BookRow {
   id: string;
+  owner_id?: string | null;
   title: string;
   slug: string;
   status: BookStatus;
@@ -59,9 +64,12 @@ interface BookRow {
   seo_description?: string | null;
   seo_tags?: string[] | null;
   enhancer_consent?: boolean | null;
+  parsed_cover_prefix?: string | null;
+  custom_cover_id?: string | null;
+  current_publication?: string | null;
 }
 
-export function toSummary(r: BookRow): BookSummary {
+export function toSummary(r: BookRow, coverUrl: string | null = null): BookSummary {
   return {
     id: r.id,
     title: r.title,
@@ -72,21 +80,50 @@ export function toSummary(r: BookRow): BookSummary {
     isPublished: Boolean(r.is_published),
     currentVersion: r.current_version ?? null,
     updatedAt: r.updated_at,
-    coverUrl: null, // Phase 3 placeholder: covers land with the editor PR
+    coverUrl,
   };
 }
 
-function toDetails(r: BookRow): BookDetails {
+export function coverSourceOf(r: Pick<BookRow, 'custom_cover_id' | 'parsed_cover_prefix'>): CoverSource {
+  if (r.custom_cover_id) return 'custom';
+  if (r.parsed_cover_prefix) return 'parsed';
+  return 'none';
+}
+
+/**
+ * book_images path of the book's effective cover (CONTRACTS section 4): the
+ * custom one if set, else the parsed first page, else null. Every part is
+ * re-checked, so a row can never point a signed URL outside its own folder.
+ */
+export function coverPathOf(r: Pick<BookRow, 'id' | 'owner_id' | 'custom_cover_id' | 'parsed_cover_prefix'>): string | null {
+  const owner = r.owner_id;
+  if (!owner || !UUID_RE.test(owner) || !UUID_RE.test(r.id)) return null;
+  if (r.custom_cover_id) {
+    return UUID_RE.test(r.custom_cover_id) ? `${owner}/${r.id}/covers/${r.custom_cover_id}.webp` : null;
+  }
+  if (r.parsed_cover_prefix && ASSET_PREFIX_RE.test(r.parsed_cover_prefix)) {
+    return `${owner}/${r.id}/${r.parsed_cover_prefix}/cover.webp`;
+  }
+  return null;
+}
+
+/** The three files of a custom cover (book_images, owner INSERT policy). */
+export function customCoverPaths(owner: string, bookId: string, coverId: string): [string, string, string] {
+  const base = `${owner}/${bookId}/covers/${coverId}`;
+  return [`${base}.webp`, `${base}-192.png`, `${base}-512.png`];
+}
+
+function toDetails(r: BookRow, extras: { coverUrl: string | null; publication: PublicationInfo | null }): BookDetails {
   return {
-    ...toSummary(r),
+    ...toSummary(r, extras.coverUrl),
     description: r.description ?? null,
     author: r.author ?? null,
     seoTitle: r.seo_title ?? null,
     seoDescription: r.seo_description ?? null,
     seoTags: r.seo_tags ?? [],
     enhancerConsent: Boolean(r.enhancer_consent),
-    coverSource: 'none',
-    publication: null,
+    coverSource: coverSourceOf(r),
+    publication: extras.publication,
   };
 }
 
@@ -108,6 +145,8 @@ export function storagePathFromPdfUrl(url: string | null | undefined): string | 
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** Signed cover URLs are reused until this long before they expire. */
+const COVER_URL_REUSE_MARGIN_MS = 10 * 60_000;
 
 /** The subset of a supabase-js storage bucket that removeFolder needs. */
 export interface StorageBucketLike {
@@ -201,6 +240,90 @@ export function createSupabaseBackend(opts: SupabaseBackendOptions): CodexBacken
     );
     if (!row) throw new BackendError('not_found', 'Book not found.');
     return row as unknown as BookRow & { original_pdf_url?: string | null };
+  }
+
+  // Cover paths are unique per parse version or custom upload, so a signed URL
+  // stays right for its path; reusing it saves a Storage call per refresh.
+  const coverUrlCache = new Map<string, { url: string; expires: number }>();
+
+  /** Signed URLs for cover paths, batched. Covers are optional: failures give no URL. */
+  async function signCovers(paths: Array<string | null>): Promise<Map<string, string>> {
+    const out = new Map<string, string>();
+    const t = Date.now();
+    const missing: string[] = [];
+    for (const p of new Set(paths)) {
+      if (!p) continue;
+      const hit = coverUrlCache.get(p);
+      if (hit && hit.expires - COVER_URL_REUSE_MARGIN_MS > t) out.set(p, hit.url);
+      else missing.push(p);
+    }
+    if (missing.length === 0) return out;
+    try {
+      const { data, error } = await client.storage.from(BOOK_IMAGES).createSignedUrls(missing, SIGNED_URL_TTL_S);
+      if (error) return out;
+      for (const item of data ?? []) {
+        if (!item.path || !item.signedUrl || item.error) continue;
+        out.set(item.path, item.signedUrl);
+        coverUrlCache.set(item.path, { url: item.signedUrl, expires: t + SIGNED_URL_TTL_S * 1000 });
+      }
+    } catch {
+      // A missing cover must never stop the library from loading.
+    }
+    return out;
+  }
+
+  async function summariesOf(rows: BookRow[]): Promise<BookSummary[]> {
+    const paths = rows.map(coverPathOf);
+    const urls = await signCovers(paths);
+    return rows.map((r, i) => toSummary(r, (paths[i] && urls.get(paths[i])) || null));
+  }
+
+  /** The owner's publications row (owner SELECT policy), with isBehind. */
+  async function publicationOf(r: BookRow): Promise<PublicationInfo | null> {
+    if (!r.is_published || !r.current_publication) return null;
+    const row = await q(() =>
+      client
+        .from('publications')
+        .select('id, version, published_at')
+        .eq('id', r.current_publication!)
+        .eq('book_id', r.id)
+        .maybeSingle(),
+    );
+    if (!row) return null;
+    const p = row as unknown as { id: string; version: number; published_at: string };
+    const info = { id: p.id, version: p.version, publishedAt: p.published_at, path: `/b/${r.slug}` };
+    return {
+      ...info,
+      isBehind: isPublicationBehind(info, { currentVersion: r.current_version ?? null, updatedAt: r.updated_at }),
+    };
+  }
+
+  async function detailsOf(r: BookRow): Promise<BookDetails> {
+    const path = coverPathOf(r);
+    const [urls, publication] = await Promise.all([signCovers([path]), publicationOf(r)]);
+    return toDetails(r, { coverUrl: (path && urls.get(path)) || null, publication });
+  }
+
+  /** Calls the publish-book edge function (docs/phase-3/BACKEND.md). */
+  async function invokePublishBook(body: Record<string, unknown>, fallback: string): Promise<unknown> {
+    let res: { data: unknown; error: unknown };
+    try {
+      res = await client.functions.invoke('publish-book', { body });
+    } catch (err) {
+      throw await fromFunctionError(err, fallback);
+    }
+    if (res.error) throw await fromFunctionError(res.error, fallback);
+    return res.data;
+  }
+
+  /** Best effort: files of a replaced or cleared custom cover. The sweep is the backstop. */
+  async function removeCoverFiles(paths: string[]): Promise<void> {
+    if (paths.length === 0) return;
+    try {
+      await client.storage.from(BOOK_IMAGES).remove(paths);
+    } catch {
+      // Ignored: the book already points at the right cover.
+    }
   }
 
   async function dispatchParse(bookId: string, storagePath: string): Promise<void> {
@@ -301,12 +424,13 @@ export function createSupabaseBackend(opts: SupabaseBackendOptions): CodexBacken
       const rows = await q(() =>
         client.from('books').select(SUMMARY_COLS).eq('owner_id', session.user.id).order('created_at', { ascending: false }),
       );
-      return (rows as unknown as BookRow[]).map(toSummary);
+      return summariesOf(rows as unknown as BookRow[]);
     },
 
     subscribeBooks(cb) {
       let channel: RealtimeChannel | null = null;
       let closed = false;
+      let queue: Promise<void> = Promise.resolve();
       void client.auth.getSession().then(({ data }) => {
         const uid = data.session?.user.id;
         if (closed || !uid) return;
@@ -317,7 +441,14 @@ export function createSupabaseBackend(opts: SupabaseBackendOptions): CodexBacken
             { event: '*', schema: 'public', table: 'books', filter: `owner_id=eq.${uid}` },
             (payload) => {
               const row = payload.new as Partial<BookRow>;
-              if (row && typeof row.id === 'string' && row.status) cb(toSummary(row as BookRow));
+              if (!row || typeof row.id !== 'string' || !row.status) return;
+              // In order, even when one update needs a new signed cover URL.
+              queue = queue
+                .then(async () => {
+                  const [summary] = await summariesOf([row as BookRow]);
+                  if (!closed) cb(summary);
+                })
+                .catch(() => undefined);
             },
           )
           .subscribe();
@@ -329,7 +460,7 @@ export function createSupabaseBackend(opts: SupabaseBackendOptions): CodexBacken
     },
 
     async getBook(bookId) {
-      return toDetails(await ownBookRow(bookId, DETAIL_COLS));
+      return detailsOf(await ownBookRow(bookId, DETAIL_COLS));
     },
 
     async updateBook(bookId, fields: EditableBookFields) {
@@ -342,20 +473,42 @@ export function createSupabaseBackend(opts: SupabaseBackendOptions): CodexBacken
       if (fields.seoDescription !== undefined) patch.seo_description = fields.seoDescription;
       if (fields.seoTags !== undefined) patch.seo_tags = fields.seoTags;
       if (fields.enhancerConsent !== undefined) patch.enhancer_consent = fields.enhancerConsent;
+      if (fields.slug !== undefined) {
+        // Same rule as the books guard; its not_allowed / slug_taken map in supabaseErrors.
+        const problem = slugProblem(fields.slug);
+        if (problem) throw invalidSlugError(problem);
+        patch.slug = fields.slug;
+      }
       if (Object.keys(patch).length === 0) return backend.getBook(bookId);
       const row = await q(() =>
         client.from('books').update(patch).eq('id', bookId).eq('owner_id', session.user.id).select(DETAIL_COLS).maybeSingle(),
       );
       if (!row) throw new BackendError('not_found', 'Book not found.');
-      return toDetails(row as unknown as BookRow);
+      return detailsOf(row as unknown as BookRow);
     },
 
     async deleteBook(bookId) {
       const session = await currentSession();
       const uid = session.user.id;
       // Owner check first: the row lookup also rejects ids that are not uuids.
-      const row = await ownBookRow(bookId, 'id, original_pdf_url');
+      const row = await ownBookRow(bookId, 'id, original_pdf_url, is_published');
       if (!UUID_RE.test(bookId)) throw new BackendError('not_found', 'Book not found.');
+      // The public copy's files are not under the book's folder and are not
+      // removed with the row; unpublishing first deletes them (BACKEND.md).
+      if (row.is_published) {
+        try {
+          await backend.unpublish(bookId);
+        } catch (err) {
+          const e = err as BackendError;
+          throw new BackendError(
+            e.code === 'network' || e.code === 'rate_limited' ? e.code : 'unknown',
+            'unpublish_failed',
+            e.code === 'rate_limited'
+              ? 'This book is published, and Codex could not take it down: you published or unpublished too often in the last hour. The book was kept. Try again later.'
+              : 'This book is published, and Codex could not take it down, so the book was kept. Try deleting it again.',
+          );
+        }
+      }
       // Files first, row last: if a file cannot be removed the book stays,
       // so the user can retry and nothing is orphaned without a handle.
       try {
@@ -500,21 +653,101 @@ export function createSupabaseBackend(opts: SupabaseBackendOptions): CodexBacken
       return out;
     },
 
-    // Phase 3 placeholders (docs/phase-3/CONTRACTS.md section 6); the editor PR implements them.
-    async publish() {
-      throw new BackendError('unknown', 'Publishing is not available yet.');
+    async publish(bookId, publishOpts): Promise<PublicationInfo> {
+      if (publishOpts?.confirmRights !== true) {
+        throw new BackendError('not_allowed', 'not_allowed', 'Confirm that you have the rights to publish this book.');
+      }
+      await currentSession();
+      if (!UUID_RE.test(bookId)) throw new BackendError('not_found', 'Book not found.');
+      const data = (await invokePublishBook(
+        { action: 'publish', book_id: bookId.toLowerCase(), confirm_rights: true },
+        'The book could not be published. Try again.',
+      )) as { publication?: { id?: unknown; version?: unknown; published_at?: unknown; path?: unknown } | null } | null;
+      const p = data?.publication;
+      if (!p || typeof p.id !== 'string' || typeof p.version !== 'number' || typeof p.published_at !== 'string' || typeof p.path !== 'string') {
+        throw new BackendError('unknown', 'Unexpected response from the server.');
+      }
+      return { id: p.id, version: p.version, publishedAt: p.published_at, path: p.path, isBehind: false };
     },
-    async unpublish() {
-      throw new BackendError('unknown', 'Publishing is not available yet.');
+
+    async unpublish(bookId) {
+      await currentSession();
+      if (!UUID_RE.test(bookId)) throw new BackendError('not_found', 'Book not found.');
+      await invokePublishBook(
+        { action: 'unpublish', book_id: bookId.toLowerCase() },
+        'The book could not be unpublished. Try again.',
+      );
     },
-    async uploadCover() {
-      throw new BackendError('unknown', 'Covers are not available yet.');
+
+    async uploadCover(bookId, files) {
+      const problem = coverFilesProblem(files);
+      if (problem) throw new BackendError('invalid_file', 'invalid_cover', problem);
+      const session = await currentSession();
+      const uid = session.user.id;
+      const row = await ownBookRow(bookId, 'id, custom_cover_id');
+      if (!UUID_RE.test(bookId)) throw new BackendError('not_found', 'Book not found.');
+      const book = bookId.toLowerCase();
+      const coverId = crypto.randomUUID();
+      const paths = customCoverPaths(uid, book, coverId);
+      const parts: Array<[string, Blob, string]> = [
+        [paths[0], files.image, 'image/webp'],
+        [paths[1], files.icon192, 'image/png'],
+        [paths[2], files.icon512, 'image/png'],
+      ];
+      const bucket = client.storage.from(BOOK_IMAGES);
+      const uploaded: string[] = [];
+      try {
+        for (const [path, blob, contentType] of parts) {
+          let result: { error: unknown };
+          try {
+            result = await bucket.upload(path, blob, { contentType, upsert: false, cacheControl: '3600' });
+          } catch (err) {
+            result = { error: err };
+          }
+          if (result.error) throw coverUploadError(result.error);
+          uploaded.push(path);
+        }
+        try {
+          await q(() => client.rpc('set_custom_cover', { p_book_id: book, p_cover_id: coverId }));
+        } catch (err) {
+          // A lost answer may hide a success: keep the files if the book points at them.
+          if (!(err instanceof BackendError && err.code === 'network')) throw err;
+          const now = await ownBookRow(bookId, 'id, custom_cover_id').catch(() => null);
+          if (now?.custom_cover_id !== coverId) throw err;
+        }
+      } catch (err) {
+        await removeCoverFiles(uploaded);
+        throw err;
+      }
+      const old = row.custom_cover_id;
+      if (old && old !== coverId && UUID_RE.test(old)) await removeCoverFiles(customCoverPaths(uid, book, old));
+      return backend.getBook(bookId);
     },
-    async resetCover() {
-      throw new BackendError('unknown', 'Covers are not available yet.');
+
+    async resetCover(bookId) {
+      const session = await currentSession();
+      const row = await ownBookRow(bookId, 'id, custom_cover_id');
+      const old = row.custom_cover_id;
+      if (old) {
+        await q(() => client.rpc('set_custom_cover', { p_book_id: bookId, p_cover_id: null }));
+        if (UUID_RE.test(old) && UUID_RE.test(bookId)) {
+          await removeCoverFiles(customCoverPaths(session.user.id, bookId.toLowerCase(), old));
+        }
+      }
+      return backend.getBook(bookId);
     },
   };
   return backend;
+}
+
+function coverUploadError(err: unknown): BackendError {
+  if (err instanceof BackendError) return err;
+  if (isNetworkError(err)) return new BackendError('network', 'Could not reach the server.');
+  const e = err as { status?: unknown; statusCode?: unknown } | null;
+  const status = Number(e?.status ?? e?.statusCode ?? 0);
+  if (status === 413) return new BackendError('invalid_file', 'too_large', 'The prepared cover is larger than 5 MB.');
+  if (status === 401) return new BackendError('not_authenticated', 'Your session has ended. Sign in again.');
+  return new BackendError('unknown', 'cover_upload_failed', 'The cover could not be uploaded. Try again.');
 }
 
 function firstResult(data: unknown): SaveResult {

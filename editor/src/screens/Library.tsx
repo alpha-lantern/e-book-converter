@@ -199,7 +199,8 @@ function BookCard({ book, onDelete, onReconvert }: { book: BookSummary; onDelete
   const titleId = `book-${book.id}-title`;
   return (
     <li className="flex flex-col rounded-lg border border-slate-200 bg-white p-4 shadow-sm" aria-labelledby={titleId}>
-      <div className="flex items-start gap-2">
+      <CardCover url={book.coverUrl} />
+      <div className="mt-3 flex items-start gap-2">
         <h2 id={titleId} className="grow break-words text-base font-bold text-slate-900">
           {book.title}
         </h2>
@@ -207,7 +208,10 @@ function BookCard({ book, onDelete, onReconvert }: { book: BookSummary; onDelete
           {STATUS_LABEL[book.status]}
         </span>
       </div>
-      <p className="mt-1 text-sm text-slate-600">Updated {formatDate(book.updatedAt)}</p>
+      <p className="mt-1 text-sm text-slate-600">
+        Updated {formatDate(book.updatedAt)}
+        {book.isPublished && <span className="font-semibold text-indigo-800"> · Published</span>}
+      </p>
       {book.status === 'processing' && (
         <p className="mt-2 flex items-center gap-2 text-sm text-slate-800">
           <span aria-hidden="true" className="size-3 animate-spin rounded-full border-2 border-slate-300 border-t-amber-600 motion-reduce:animate-none" />
@@ -231,5 +235,35 @@ function BookCard({ book, onDelete, onReconvert }: { book: BookSummary; onDelete
         </button>
       </div>
     </li>
+  );
+}
+
+/** The book's cover, else a neutral placeholder. Decorative: the title is next to it. */
+function CardCover({ url }: { url: string | null }) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [url]);
+  if (url && !failed) {
+    return (
+      <img
+        src={url}
+        alt=""
+        loading="lazy"
+        data-testid="book-cover"
+        onError={() => setFailed(true)}
+        className="h-48 w-full rounded border border-slate-200 bg-slate-50 object-contain"
+      />
+    );
+  }
+  return (
+    <div
+      aria-hidden="true"
+      data-testid="book-cover-placeholder"
+      className="flex h-48 w-full items-center justify-center rounded border border-dashed border-slate-300 bg-slate-100"
+    >
+      <svg viewBox="0 0 24 24" className="size-10 text-slate-400" fill="none" stroke="currentColor" strokeWidth="1.5">
+        <path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H18v16H5.5A1.5 1.5 0 0 1 4 18.5v-13Z" />
+        <path d="M8 4v16" />
+      </svg>
+    </div>
   );
 }

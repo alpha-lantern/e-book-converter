@@ -11,6 +11,7 @@ import { BackendError, type BookDetails, type LoadedManifest, type SaveResult, t
 import { ensureBlockIds } from '../data/manifestRules';
 import { BookSettings } from '../editor/BookSettings';
 import { Outline } from '../editor/Outline';
+import { PublishPanel } from '../editor/PublishPanel';
 import { saveStateText, type SaveState } from '../editor/saveState';
 import { VersionMenu } from '../editor/VersionMenu';
 import { btn, cx } from '../shared/ui';
@@ -80,10 +81,15 @@ export function Editor() {
         ? { ...s, loaded: { ...s.loaded, version: result.version, revision: result.revision, manifest } }
         : s,
     );
-    // A save may create a new version; refresh the menu quietly.
+    // A save may create a new version; refresh the menu and the publishing
+    // status ("Changes not yet published") quietly.
     backend
       .listVersions(bookId)
       .then((versions) => setState((s) => (s.kind === 'ready' ? { ...s, versions } : s)))
+      .catch(() => undefined);
+    backend
+      .getBook(bookId)
+      .then((book) => setState((s) => (s.kind === 'ready' ? { ...s, book } : s)))
       .catch(() => undefined);
   }, [backend, bookId]);
 
@@ -109,6 +115,13 @@ export function Editor() {
   );
 
   useLeaveCheck(() => ensureSaved('leave'));
+
+  /** Publishing freezes the saved version, so pending edits go in first. */
+  const settleForPublish = useCallback(async (): Promise<boolean> => {
+    const c = canvas.current;
+    if (!c) return true;
+    return (await c.settle()) || !c.hasUnsavedChanges();
+  }, []);
 
   // Any other navigation away from this book (browser back/forward, a redirect)
   // waits for the pending save; if it cannot be saved, the user chooses to stay
@@ -292,12 +305,21 @@ export function Editor() {
             aria-label="Book settings"
             className={cx('order-first border-b border-slate-200 bg-slate-50 p-4 lg:order-none lg:block lg:border-b-0 lg:border-l lg:border-t-0', panel === 'settings' ? 'block' : 'hidden')}
           >
-            <BookSettings
-              key={book.id}
-              backend={backend}
-              book={book}
-              onBookChange={(b) => setState((s) => (s.kind === 'ready' ? { ...s, book: b } : s))}
-            />
+            <div className="space-y-4">
+              <PublishPanel
+                key={`publish-${book.id}`}
+                backend={backend}
+                book={book}
+                prepare={settleForPublish}
+                onBookChange={(b) => setState((s) => (s.kind === 'ready' ? { ...s, book: b } : s))}
+              />
+              <BookSettings
+                key={book.id}
+                backend={backend}
+                book={book}
+                onBookChange={(b) => setState((s) => (s.kind === 'ready' ? { ...s, book: b } : s))}
+              />
+            </div>
           </aside>
         )}
       </div>

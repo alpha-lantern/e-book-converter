@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { pdfFile, renderApp, testBackend } from '../test/render';
 
@@ -129,5 +129,30 @@ describe('upload', () => {
     const { fireEvent } = await import('@testing-library/react');
     fireEvent.drop(screen.getByTestId('dropzone'), { dataTransfer: { files: [pdfFile('Dropped Notes.pdf')] } });
     expect(await screen.findByRole('heading', { name: 'Dropped Notes' })).toBeInTheDocument();
+  });
+
+  it('shows each book’s cover, or a neutral placeholder', async () => {
+    const backend = testBackend({ signedIn: true });
+    await backend.publish(backend.debug.seedIds.garden, { confirmRights: true });
+    renderApp('/', backend);
+    await screen.findByRole('heading', { name: 'A Field Guide to Quiet Gardens' });
+    const garden = card('A Field Guide to Quiet Gardens');
+    const cover = within(garden).getByTestId('book-cover');
+    expect(cover).toHaveAttribute('src', (await backend.getBook(backend.debug.seedIds.garden)).coverUrl);
+    // Decorative: the card's heading already names the book.
+    expect(cover).toHaveAttribute('alt', '');
+    expect(within(garden).getByText(/Published/)).toBeInTheDocument();
+
+    const bread = card('Weeknight Bread Notes');
+    expect(within(bread).queryByTestId('book-cover')).not.toBeInTheDocument();
+    expect(within(bread).getByTestId('book-cover-placeholder')).toHaveAttribute('aria-hidden', 'true');
+  });
+
+  it('falls back to the placeholder when a cover cannot be loaded', async () => {
+    renderApp('/');
+    await screen.findByRole('heading', { name: 'A Field Guide to Quiet Gardens' });
+    const garden = card('A Field Guide to Quiet Gardens');
+    fireEvent.error(within(garden).getByTestId('book-cover'));
+    expect(within(garden).getByTestId('book-cover-placeholder')).toBeInTheDocument();
   });
 });

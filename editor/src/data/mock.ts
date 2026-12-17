@@ -12,8 +12,10 @@ import {
   type BookStatus,
   type BookSummary,
   type CodexBackend,
+  type CoverSource,
   type EditableBookFields,
   type LoadedManifest,
+  type PublicationInfo,
   type SaveResult,
   type Session,
   type UploadProgress,
@@ -21,6 +23,14 @@ import {
   type VersionSource,
 } from './backend';
 import { ASSET_PREFIX_RE, findManifestProblem, IMAGE_SRC_RE } from './manifestRules';
+import {
+  coverFilesProblem,
+  invalidSlugError,
+  isPublicationBehind,
+  PUBLISH_RATE_LIMIT,
+  PUBLISH_RATE_WINDOW_MS,
+  slugProblem,
+} from './publishRules';
 import { breadNotes, convertedManifest, gardenGuide } from './sampleBooks';
 import { fileProblemMessage, findFileProblem, sanitizeName, titleFromFileName } from './uploadRules';
 
@@ -77,6 +87,12 @@ interface BookRec {
   updatedAt: number;
   /** Simulated parser outcome for this book's next parse. */
   parseOutcome: 'ok' | 'scanned';
+  /** 'pN' of the latest parse that produced a cover. */
+  parsedCoverPrefix: string | null;
+  customCoverId: string | null;
+  /** Display URL of the custom cover (object URL in browsers). */
+  customCoverUrl: string | null;
+  publication: { id: string; version: number; publishedAt: number; path: string } | null;
 }
 
 interface VersionRec {
@@ -109,6 +125,13 @@ export interface MockBackend extends CodexBackend {
     filesOf(bookId: string): string[];
     /** The next deleteBook cannot remove the book's files (Storage error). */
     failFileRemoval(): void;
+    /**
+     * Simulated objects of the public `published` bucket
+     * ("published/<book>/<publication>/assets/x.webp", ".../cover.webp").
+     */
+    publicFiles(): string[];
+    /** The frozen manifest of the book's publication, or null. */
+    publishedManifest(bookId: string): CodexManifest | null;
     /**
      * Stores `manifest` as a new parse version without validation (it becomes
      * current), as an older parser could have produced it. Returns its number.
@@ -156,6 +179,13 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
   let pendingFailure: BackendError['code'] | null = null;
   let failFileRemoval = false;
   const files = new Map<string, Set<string>>();
+  const publicFiles = new Set<string>();
+  const publishedManifests = new Map<string, CodexManifest>();
+  const publishLog: { userId: string; at: number }[] = [];
+  const removeFiles = (bookId: string, paths: string[]) => {
+    const set = files.get(bookId);
+    if (set) for (const p of paths) set.delete(p);
+  };
   const addFiles = (b: BookRec, paths: string[]) => {
     const set = files.get(b.id) ?? new Set<string>();
     for (const p of paths) set.add(p);
@@ -201,6 +231,28 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
     return book;
   }
 
+  /** Changes to the book row always move updated_at forward (as the DB trigger does). */
+  function touch(b: BookRec) {
+    b.updatedAt = Math.max(now(), b.updatedAt + 1);
+  }
+
+  function coverSourceOf(b: BookRec): CoverSource {
+    return b.customCoverId ? 'custom' : b.parsedCoverPrefix ? 'parsed' : 'none';
+  }
+
+  function coverUrlOf(b: BookRec): string | null {
+    if (b.customCoverId) return b.customCoverUrl ?? coverImage('Custom cover');
+    if (b.parsedCoverPrefix) return coverImage(b.title);
+    return null;
+  }
+
+  function publicationOf(b: BookRec): PublicationInfo | null {
+    const p = b.publication;
+    if (!p || !b.isPublished) return null;
+    const info = { id: p.id, version: p.version, publishedAt: iso(p.publishedAt), path: p.path };
+    return { ...info, isBehind: isPublicationBehind(info, { currentVersion: b.currentVersion, updatedAt: iso(b.updatedAt) }) };
+  }
+
   function summary(b: BookRec): BookSummary {
     return {
       id: b.id,
@@ -212,7 +264,7 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       isPublished: b.isPublished,
       currentVersion: b.currentVersion,
       updatedAt: iso(b.updatedAt),
-      coverUrl: null, // Phase 3 placeholder: covers land with the editor PR
+      coverUrl: coverUrlOf(b),
     };
   }
 
@@ -225,8 +277,8 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       seoDescription: b.seoDescription,
       seoTags: [...b.seoTags],
       enhancerConsent: b.enhancerConsent,
-      coverSource: 'none',
-      publication: null,
+      coverSource: coverSourceOf(b),
+      publication: publicationOf(b),
     };
   }
 
@@ -286,6 +338,10 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       createdAt: t,
       updatedAt: t,
       parseOutcome: 'ok',
+      parsedCoverPrefix: null,
+      customCoverId: null,
+      customCoverUrl: null,
+      publication: null,
       ...init,
     };
     books.set(rec.id, rec);
@@ -314,6 +370,9 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
         const n = list.reduce((m, v) => Math.max(m, v.version), 0) + 1;
         const manifest = convertedManifest(b.title);
         addImages(b, `p${n}`, manifest);
+        // The parser renders page 1 as the cover (CONTRACTS section 4).
+        addFiles(b, coverFileNames(`book_images/${b.ownerId}/${b.id}/p${n}/cover`));
+        b.parsedCoverPrefix = `p${n}`;
         addVersion(b, {
           source: 'parse',
           baseVersion: null,
@@ -327,6 +386,31 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       emit(b);
     };
     next();
+  }
+
+  /** take_publish_slot: every attempt counts, successful or not. */
+  function takePublishSlot(userId: string) {
+    const t = now();
+    const recent = publishLog.filter((x) => x.userId === userId && x.at > t - PUBLISH_RATE_WINDOW_MS).length;
+    if (recent >= PUBLISH_RATE_LIMIT) {
+      throw new BackendError('rate_limited', 'rate_limited', 'You published or unpublished too often in the last hour. Try again later.');
+    }
+    publishLog.push({ userId, at: t });
+  }
+
+  function dropPublicFiles(bookId: string, publicationId: string) {
+    const prefix = `published/${bookId}/${publicationId}/`;
+    for (const f of [...publicFiles]) if (f.startsWith(prefix)) publicFiles.delete(f);
+  }
+
+  /** clear_publication, then the public files (publish-book, unpublish). */
+  function clearPublication(b: BookRec) {
+    const prev = b.publication;
+    b.publication = null;
+    b.isPublished = false;
+    publishedManifests.delete(b.id);
+    touch(b);
+    if (prev) dropPublicFiles(b.id, prev.id);
   }
 
   // ---- seed ---------------------------------------------------------------
@@ -345,6 +429,8 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
     });
     addVersion(garden, { source: 'parse', baseVersion: null, assetPrefix: 'p1', manifest: gardenGuide(), createdBy: null });
     addImages(garden, 'p1', gardenGuide());
+    addFiles(garden, coverFileNames(`book_images/${demo.id}/${garden.id}/p1/cover`));
+    garden.parsedCoverPrefix = 'p1';
     const firstEdit = gardenGuide();
     firstEdit.blocks![1] = { ...firstEdit.blocks![1], content: 'A quiet garden asks for **very little** and gives back a place to *slow down*.' };
     const v2 = addVersion(garden, { source: 'edit', baseVersion: 1, assetPrefix: 'p1', manifest: firstEdit, createdBy: demo.id });
@@ -452,6 +538,17 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
     async updateBook(bookId, fields: EditableBookFields) {
       await enter();
       const b = ownBook(bookId);
+      if (fields.slug !== undefined && fields.slug !== b.slug) {
+        const problem = slugProblem(fields.slug);
+        if (problem) throw invalidSlugError(problem);
+        if (b.isPublished) {
+          throw new BackendError('not_allowed', 'not_allowed', 'Unpublish the book before changing its address.');
+        }
+        if ([...books.values()].some((x) => x.id !== b.id && x.slug === fields.slug)) {
+          throw new BackendError('slug_taken', 'slug_taken', 'Another book already uses this address.');
+        }
+      }
+      if (fields.slug !== undefined) b.slug = fields.slug;
       if (fields.title !== undefined) b.title = fields.title;
       if (fields.description !== undefined) b.description = fields.description;
       if (fields.author !== undefined) b.author = fields.author;
@@ -459,16 +556,30 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       if (fields.seoDescription !== undefined) b.seoDescription = fields.seoDescription;
       if (fields.seoTags !== undefined) b.seoTags = [...fields.seoTags];
       if (fields.enhancerConsent !== undefined) b.enhancerConsent = fields.enhancerConsent;
-      b.updatedAt = now();
+      touch(b);
       emit(b);
       return details(b);
     },
 
     async deleteBook(bookId) {
       await enter();
-      ownBook(bookId);
-      // As supabase.ts: files first, row last; on a storage failure the book
-      // stays so the user can retry.
+      const user = requireUser();
+      const book = ownBook(bookId);
+      // As supabase.ts: a published book is unpublished first, so its public
+      // files go too (they are outside the book's folder).
+      if (book.isPublished) {
+        try {
+          takePublishSlot(user.userId);
+        } catch {
+          throw new BackendError(
+            'rate_limited',
+            'unpublish_failed',
+            'This book is published, and Codex could not take it down: you published or unpublished too often in the last hour. The book was kept. Try again later.',
+          );
+        }
+        clearPublication(book);
+      }
+      // Then files, row last; on a storage failure the book stays so the user can retry.
       if (failFileRemoval) {
         failFileRemoval = false;
         throw new BackendError(
@@ -478,6 +589,7 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
         );
       }
       files.delete(bookId);
+      if (book.customCoverUrl) revokeUrl(book.customCoverUrl);
       books.delete(bookId);
       versions.delete(bookId);
     },
@@ -559,11 +671,13 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       const problem = findManifestProblem(manifest);
       if (problem) throw new BackendError('invalid_manifest', 'The book could not be saved.', problem);
       const t = now();
-      if (cur.source === 'edit' && cur.createdBy === user.userId && t - cur.updatedAt < opts.coalesceMs) {
+      // Never coalesce into the version frozen in the publication (BACKEND.md).
+      const frozen = b.publication?.version === cur.version;
+      if (cur.source === 'edit' && cur.createdBy === user.userId && t - cur.updatedAt < opts.coalesceMs && !frozen) {
         cur.manifest = clone(manifest);
         cur.revision = ++revisionSeq;
         cur.updatedAt = t;
-        b.updatedAt = t;
+        touch(b);
         return { version: cur.version, revision: cur.revision };
       }
       const v = addVersion(b, {
@@ -613,18 +727,89 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       return out;
     },
 
-    // Phase 3 placeholders (docs/phase-3/CONTRACTS.md section 6); the editor PR implements them.
-    async publish() {
-      throw new BackendError('unknown', 'Publishing is not available yet.');
+    // Publishing follows the publish-book function (docs/phase-3/BACKEND.md):
+    // body checks, ownership, rate limit, then the frozen copy.
+    async publish(bookId, publishOpts) {
+      await enter();
+      const user = requireUser();
+      if (publishOpts?.confirmRights !== true) {
+        throw new BackendError('not_allowed', 'not_allowed', 'Confirm that you have the rights to publish this book.');
+      }
+      const b = ownBook(bookId);
+      takePublishSlot(user.userId);
+      if (b.currentVersion === null) {
+        throw new BackendError('not_allowed', 'not_allowed', 'This book has no converted version yet.');
+      }
+      const cur = currentOf(b);
+      const problem = findManifestProblem(cur.manifest);
+      if (problem) throw new BackendError('invalid_manifest', 'invalid_manifest', problem);
+
+      const frozen = clone(cur.manifest);
+      frozen.blocks = (frozen.blocks ?? []).filter((x) => x.properties?.hidden !== true);
+      // record_publication merges the book's settings into meta.
+      frozen.meta = { ...frozen.meta, title: b.title };
+      if (b.author) frozen.meta.author = b.author;
+      if (b.description) frozen.meta.description = b.description;
+      const id = crypto.randomUUID();
+      const target = `published/${b.id}/${id}`;
+      for (const block of frozen.blocks) {
+        const m = typeof block.src === 'string' ? IMAGE_SRC_RE.exec(block.src) : null;
+        if (m) publicFiles.add(`${target}/assets/${m[1]}.${m[2]}`);
+      }
+      if (coverSourceOf(b) !== 'none') for (const f of coverFileNames(`${target}/cover`)) publicFiles.add(f);
+
+      const prev = b.publication;
+      const t = now();
+      b.publication = { id, version: cur.version, publishedAt: t, path: `/b/${b.slug}` };
+      b.isPublished = true;
+      // record_publication updates the books row in the same transaction.
+      b.updatedAt = t;
+      publishedManifests.set(b.id, frozen);
+      if (prev) dropPublicFiles(b.id, prev.id);
+      emit(b);
+      return publicationOf(b)!;
     },
-    async unpublish() {
-      throw new BackendError('unknown', 'Publishing is not available yet.');
+
+    async unpublish(bookId) {
+      await enter();
+      const user = requireUser();
+      const b = ownBook(bookId);
+      takePublishSlot(user.userId);
+      if (!b.publication) return;
+      clearPublication(b);
+      emit(b);
     },
-    async uploadCover() {
-      throw new BackendError('unknown', 'Covers are not available yet.');
+
+    async uploadCover(bookId, coverFiles) {
+      await enter();
+      const problem = coverFilesProblem(coverFiles);
+      if (problem) throw new BackendError('invalid_file', 'invalid_cover', problem);
+      const b = ownBook(bookId);
+      const id = crypto.randomUUID();
+      const old = b.customCoverId;
+      const oldUrl = b.customCoverUrl;
+      addFiles(b, coverFileNames(`book_images/${b.ownerId}/${b.id}/covers/${id}`));
+      b.customCoverId = id;
+      b.customCoverUrl = objectUrl(coverFiles.image);
+      if (old) removeFiles(b.id, coverFileNames(`book_images/${b.ownerId}/${b.id}/covers/${old}`));
+      if (oldUrl) revokeUrl(oldUrl);
+      touch(b);
+      emit(b);
+      return details(b);
     },
-    async resetCover() {
-      throw new BackendError('unknown', 'Covers are not available yet.');
+
+    async resetCover(bookId) {
+      await enter();
+      const b = ownBook(bookId);
+      if (b.customCoverId) {
+        removeFiles(b.id, coverFileNames(`book_images/${b.ownerId}/${b.id}/covers/${b.customCoverId}`));
+        if (b.customCoverUrl) revokeUrl(b.customCoverUrl);
+        b.customCoverId = null;
+        b.customCoverUrl = null;
+        touch(b);
+        emit(b);
+      }
+      return details(b);
     },
 
     debug: {
@@ -661,6 +846,13 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       failFileRemoval() {
         failFileRemoval = true;
       },
+      publicFiles() {
+        return [...publicFiles].sort();
+      },
+      publishedManifest(bookId) {
+        const m = publishedManifests.get(bookId);
+        return m ? clone(m) : null;
+      },
       seedIds,
       dispose() {
         for (const t of timers) clearTimeout(t);
@@ -671,6 +863,37 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
     },
   };
   return backend;
+}
+
+/** The three files of a cover: `<base>.webp`, `<base>-192.png`, `<base>-512.png` (CONTRACTS section 2). */
+function coverFileNames(base: string): string[] {
+  return [`${base}.webp`, `${base}-192.png`, `${base}-512.png`];
+}
+
+function objectUrl(blob: Blob): string | null {
+  try {
+    return typeof URL.createObjectURL === 'function' ? URL.createObjectURL(blob) : null;
+  } catch {
+    return null;
+  }
+}
+
+function revokeUrl(url: string) {
+  try {
+    if (url.startsWith('blob:')) URL.revokeObjectURL(url);
+  } catch {
+    // Not available (tests).
+  }
+}
+
+/** A plain portrait cover with the label, for demo mode. */
+function coverImage(label: string): string {
+  const safe = label.replace(/[^A-Za-z0-9 ,.'’()-]/g, '').slice(0, 40);
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="640" viewBox="0 0 480 640">` +
+    `<rect width="480" height="640" fill="#1e293b"/><rect x="32" y="32" width="416" height="576" fill="none" stroke="#cbd5e1" stroke-width="2"/>` +
+    `<text x="240" y="320" font-family="serif" font-size="28" text-anchor="middle" fill="#f8fafc">${safe}</text></svg>`;
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
 
 function placeholderImage(label: string): string {
