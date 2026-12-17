@@ -8,13 +8,6 @@ set -e
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CDX_VENV="$PROJECT_ROOT/venv"
 
-# Load .env variables if present
-load_env() {
-    if [ -f "$PROJECT_ROOT/.env" ]; then
-        export $(grep -v '^#' "$PROJECT_ROOT/.env" | xargs)
-    fi
-}
-
 # Ensure Python Virtual Environment
 ensure_venv() {
     if [ ! -d "$CDX_VENV" ]; then
@@ -77,9 +70,8 @@ Usage:
   ./dev e2e [playwright args]            Playwright end-to-end tests against the local stack
                                          (needs: supabase start, ./dev worker, the editor; see
                                          docs/phase-2/DEVELOPING.md)
-  ./dev admin                            Launch Flutter Admin Dashboard (Web release mode)
   ./dev export <manifest.json>           Package an E-book into a standalone PWA zip
-  ./dev test                             Run all unit test suites (Python & Flutter)
+  ./dev test                             Run the Python engine test suite
   ./dev score [--json] [--doc ID] [--no-private] [--set gold|holdout|holdout_ocr]
               [--pipeline v1|v2] [--enhance none|simulated|anthropic|gemini]
                                          Score the parser against the gold set (engine/gold)
@@ -88,7 +80,6 @@ Usage:
 Examples:
   ./dev parse engine/gold/private/book.pdf manifest.json
   ./dev reader
-  ./dev admin
   ./dev export manifest.json
   ./dev score --json > score.json
   ./dev worker
@@ -164,16 +155,6 @@ case "$1" in
         E2E_START_EDITOR="${E2E_START_EDITOR:-1}" npm run -w e2e test -- "$@"
         ;;
 
-    admin)
-        echo "Launching Flutter Admin Dashboard (Fast Web Release Mode)..."
-        load_env
-        cd "$PROJECT_ROOT/admin"
-        flutter pub get
-        flutter run -d chrome --release \
-          --dart-define=NEXT_PUBLIC_SUPABASE_URL="$NEXT_PUBLIC_SUPABASE_URL" \
-          --dart-define=NEXT_PUBLIC_SUPABASE_ANON_KEY="$NEXT_PUBLIC_SUPABASE_ANON_KEY"
-        ;;
-
     export)
         if [ -z "$2" ]; then
             echo "Error: Please specify a manifest JSON file."
@@ -190,10 +171,6 @@ case "$1" in
         ensure_venv
         export PYTHONPATH="$PROJECT_ROOT/engine:$PYTHONPATH"
         pytest "$PROJECT_ROOT/engine/tests"
-
-        echo "--- Running Admin Flutter Tests ---"
-        cd "$PROJECT_ROOT/admin"
-        flutter test
         ;;
 
     score)

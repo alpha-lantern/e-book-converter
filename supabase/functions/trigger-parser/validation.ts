@@ -2,7 +2,7 @@
 // No Deno/Supabase APIs here so they can be unit-tested in isolation.
 //
 // Keep the patterns in sync with:
-//   - admin/lib/services/book_repository.dart (storage path naming)
+//   - editor/src/data/uploadRules.ts (storage path naming, sanitizeName)
 //   - scripts/pipeline_security.py
 //   - .github/workflows/parse.yml
 
@@ -40,7 +40,7 @@ export function storagePathOwner(value: unknown): string | null {
 
 /**
  * True when books.original_pdf_url references exactly this raw_pdfs object.
- * The admin app stores getPublicUrl(), i.e. ".../object/public/raw_pdfs/<path>".
+ * The editor stores getPublicUrl(), i.e. ".../object/public/raw_pdfs/<path>".
  */
 export function pdfUrlMatchesPath(
   originalPdfUrl: unknown,

@@ -42,7 +42,7 @@ Deno.test("isUuid accepts only lowercase canonical UUIDs", () => {
   assert(!isUuid(null));
 });
 
-Deno.test("isValidStoragePath accepts admin-generated paths", () => {
+Deno.test("isValidStoragePath accepts editor-generated paths", () => {
   assert(isValidStoragePath(PATH));
   assert(isValidStoragePath(`${USER}/ebook_${FILE}.PDF`));
   assert(isValidStoragePath(`${USER}/a1-b2-c3_${FILE}.pdf`));

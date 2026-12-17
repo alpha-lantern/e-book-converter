@@ -5,10 +5,10 @@ Every value that reaches the parser workflow originates from a
 `repository_dispatch` payload, i.e. it must be treated as untrusted even
 though the `trigger-parser` edge function validates it first. These helpers
 are deliberately strict and fail closed: anything that does not match the
-exact shape produced by the admin app is rejected.
+exact shape produced by the editor is rejected.
 
 Keep the patterns in sync with:
-  - admin/lib/services/book_repository.dart (storage path naming)
+  - editor/src/data/uploadRules.ts (storage path naming, sanitizeName)
   - supabase/functions/trigger-parser/validation.ts
   - .github/workflows/parse.yml (shell-level pre-validation)
 """
@@ -17,13 +17,13 @@ from __future__ import annotations
 
 import re
 
-# Lowercase, hyphenated, RFC 4122 layout. Supabase/Postgres and the Dart
-# `uuid` package both emit lowercase UUIDs.
+# Lowercase, hyphenated, RFC 4122 layout. Supabase/Postgres and the browser's
+# crypto.randomUUID() both emit lowercase UUIDs.
 UUID_PATTERN = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 UUID_RE = re.compile(rf"\A{UUID_PATTERN}\Z")
 
 # "<owner uuid>/<sanitized-name>_<uuid>.pdf"
-# The sanitized name is produced by the admin app: [a-z0-9] runs joined by
+# The sanitized name is produced by the editor (sanitizeName): [a-z0-9] runs joined by
 # single hyphens, no leading/trailing hyphen (falls back to "ebook").
 # The extension keeps the original file's casing, so accept any casing of
 # ".pdf" (the file picker only allows PDFs).

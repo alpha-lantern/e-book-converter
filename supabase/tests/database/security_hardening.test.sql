@@ -79,7 +79,7 @@ SELECT lives_ok($$
           'My Book', 'my-book-1765000000000',
           'http://127.0.0.1:54321/storage/v1/object/public/raw_pdfs/11111111-1111-4111-8111-111111111111/my-book_33333333-3333-4333-8333-333333333332.pdf',
           'processing')
-$$, 'owner can insert a valid book (same shape as the admin app)');
+$$, 'owner can insert a valid book (same shape as the editor)');
 
 SELECT throws_ok($$
   INSERT INTO public.books (owner_id, title, slug, original_pdf_url, status)

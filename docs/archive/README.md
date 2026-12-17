@@ -4,6 +4,7 @@ Everything in this folder is **historical**. These are AI-assisted planning note
 
 Known examples of drift:
 
+- Many documents describe a Flutter admin dashboard (`admin/`). It was removed; the React editor (`editor/`) replaced it.
 - Several documents describe a Next.js renderer. The reader is actually built with **Astro 6 + React** (`reader/`).
 - Data models, block types and database details in these notes predate the current parser and migrations.
 - Roadmaps and milestones are not commitments and may already be obsolete.
