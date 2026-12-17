@@ -207,6 +207,24 @@ jobs:
         if: steps.detect.outputs.present == 'true'
         run: npm run -w editor build
 
+  # Unit tests of the Supabase edge functions (trigger-parser, publish-book).
+  # Clients are faked in the tests: no network, no secrets.
+  edge-functions:
+    name: Edge functions (Deno tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up Deno
+        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: v2.x
+
+      - name: Run Deno tests
+        run: deno test --no-lock supabase/functions/
+
   # Local Postgres only (no project link, no secrets): applies supabase/migrations
   # to a throwaway database and runs the pgTAP tests in supabase/tests/database.
   supabase:

@@ -33,7 +33,7 @@ VALUES
   -- B1: B's published book, B2: B's unpublished book
   ('bbbbbbbb-0000-4000-8000-000000000001', '22222222-2222-4222-8222-222222222222', 'B one', 'b-one',
    'http://127.0.0.1:54321/storage/v1/object/public/raw_pdfs/22222222-2222-4222-8222-222222222222/b-one_44444444-4444-4444-8444-444444444441.pdf',
-   'completed', NULL, true),
+   'completed', NULL, false),
   ('bbbbbbbb-0000-4000-8000-000000000002', '22222222-2222-4222-8222-222222222222', 'B two', 'b-two',
    'http://127.0.0.1:54321/storage/v1/object/public/raw_pdfs/22222222-2222-4222-8222-222222222222/b-two_44444444-4444-4444-8444-444444444442.pdf',
    'completed', NULL, false);
@@ -42,6 +42,12 @@ INSERT INTO public.codex_manifests (book_id, manifest_data)
 VALUES ('aaaaaaaa-0000-4000-8000-000000000001', '{"meta": {"title": "A one"}, "pages": []}'),
        ('bbbbbbbb-0000-4000-8000-000000000001', '{"meta": {"title": "B one"}, "pages": []}'),
        ('bbbbbbbb-0000-4000-8000-000000000002', '{"meta": {"title": "B two"}, "pages": []}');
+
+-- B1 is published (phase 3: a published book always has its publication).
+INSERT INTO public.publications (id, book_id, version, manifest)
+VALUES ('b0000000-0000-4000-8000-000000000001', 'bbbbbbbb-0000-4000-8000-000000000001', 1, '{"meta": {"title": "B one"}}');
+UPDATE public.books SET is_published = true, current_publication = 'b0000000-0000-4000-8000-000000000001'
+ WHERE id = 'bbbbbbbb-0000-4000-8000-000000000001';
 
 -- ---------------------------------------------------------------------------
 -- Static checks: grants, bucket limits
@@ -127,10 +133,9 @@ $$, '42501', NULL, 'cannot insert an already published book');
 SELECT lives_ok($$
   UPDATE public.books
      SET title = 'A one (edited)', description = 'desc', author = 'Ann',
-         seo_title = 'SEO', seo_description = 'SEO desc', seo_tags = ARRAY['x','y'],
-         is_published = true
+         seo_title = 'SEO', seo_description = 'SEO desc', seo_tags = ARRAY['x','y']
    WHERE id = 'aaaaaaaa-0000-4000-8000-000000000001'
-$$, 'owner can update editorial columns (incl. is_published)');
+$$, 'owner can update editorial columns (is_published is server-only since phase 3)');
 
 SELECT is((SELECT manifest_data->'meta'->>'title' FROM public.codex_manifests
             WHERE book_id = 'aaaaaaaa-0000-4000-8000-000000000001'),
@@ -145,8 +150,8 @@ SELECT throws_ok($$ UPDATE public.books SET original_pdf_url = 'http://evil.test
                  '42501', NULL, 'cannot update original_pdf_url');
 SELECT throws_ok($$ UPDATE public.books SET owner_id = '22222222-2222-4222-8222-222222222222' WHERE id = 'aaaaaaaa-0000-4000-8000-000000000001' $$,
                  '42501', NULL, 'cannot update owner_id');
-SELECT throws_ok($$ UPDATE public.books SET slug = 'taken' WHERE id = 'aaaaaaaa-0000-4000-8000-000000000001' $$,
-                 '42501', NULL, 'cannot update slug');
+SELECT throws_ok($$ UPDATE public.books SET slug = 'b-one' WHERE id = 'aaaaaaaa-0000-4000-8000-000000000001' $$,
+                 'P0001', 'slug_taken', 'cannot take another book''s slug (slugs are editable since phase 3)');
 SELECT throws_ok($$ UPDATE public.books SET created_at = now() - interval '1 year' WHERE id = 'aaaaaaaa-0000-4000-8000-000000000001' $$,
                  '42501', NULL, 'cannot update created_at');
 
@@ -245,10 +250,8 @@ RESET ROLE;
 SET LOCAL ROLE anon;
 SELECT set_config('request.jwt.claims', '{"role":"anon"}', true);
 
-SELECT results_eq($$ SELECT book_id FROM public.codex_manifests ORDER BY book_id $$,
-                  $$ VALUES ('aaaaaaaa-0000-4000-8000-000000000001'::uuid),
-                            ('bbbbbbbb-0000-4000-8000-000000000001'::uuid) $$,
-                  'anon reads only manifests of published books');
+SELECT throws_ok($$ SELECT book_id FROM public.codex_manifests $$, '42501', NULL,
+                 'anon cannot read live manifests, even of published books (phase 3)');
 SELECT throws_ok($$ SELECT public.request_parse('bbbbbbbb-0000-4000-8000-000000000001') $$,
                  '42501', NULL, 'anon cannot execute request_parse');
 SELECT throws_ok($$

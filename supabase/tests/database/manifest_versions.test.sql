@@ -20,7 +20,7 @@ VALUES ('11111111-1111-4111-8111-111111111111', 'a@example.test', 'authenticated
 INSERT INTO public.books (id, owner_id, title, slug, status, is_published)
 VALUES ('aaaaaaaa-0000-4000-8000-000000000001', '11111111-1111-4111-8111-111111111111', 'A one', 'mv-a-one', 'processing', false),
        ('aaaaaaaa-0000-4000-8000-000000000003', '11111111-1111-4111-8111-111111111111', 'A three', 'mv-a-three', 'completed', false),
-       ('bbbbbbbb-0000-4000-8000-000000000001', '22222222-2222-4222-8222-222222222222', 'B one', 'mv-b-one', 'completed', true),
+       ('bbbbbbbb-0000-4000-8000-000000000001', '22222222-2222-4222-8222-222222222222', 'B one', 'mv-b-one', 'completed', false),
        ('bbbbbbbb-0000-4000-8000-000000000002', '22222222-2222-4222-8222-222222222222', 'B two', 'mv-b-two', 'completed', false);
 
 -- Helpers (rolled back with the test).
@@ -55,9 +55,9 @@ SELECT ok(has_function_privilege('authenticated', 'public.save_manifest(uuid,big
           'authenticated can execute save_manifest');
 SELECT ok(has_function_privilege('authenticated', 'public.restore_version(uuid,integer,bigint)', 'EXECUTE'),
           'authenticated can execute restore_version');
-SELECT ok(NOT has_function_privilege('authenticated', 'public.record_parse_version(uuid,integer,jsonb,text)', 'EXECUTE'),
+SELECT ok(NOT has_function_privilege('authenticated', 'public.record_parse_version(uuid,integer,jsonb,text,boolean)', 'EXECUTE'),
           'authenticated cannot execute record_parse_version');
-SELECT ok(has_function_privilege('service_role', 'public.record_parse_version(uuid,integer,jsonb,text)', 'EXECUTE'),
+SELECT ok(has_function_privilege('service_role', 'public.record_parse_version(uuid,integer,jsonb,text,boolean)', 'EXECUTE'),
           'service_role can execute record_parse_version');
 SELECT ok(NOT has_table_privilege('anon', 'public.books', 'SELECT'), 'anon has no SELECT on books');
 SELECT ok(has_table_privilege('anon', 'public.published_books', 'SELECT'), 'anon can SELECT published_books');
@@ -124,6 +124,12 @@ SELECT lives_ok($$
     public._t_manifest(jsonb_build_array(public._t_block('b1'))), '0.1.0')
 $$, 'service_role records B''s parse version');
 RESET ROLE;
+-- B one is published (phase 3: a published book always has its publication).
+INSERT INTO public.publications (id, book_id, version, manifest)
+SELECT 'b0000000-0000-4000-8000-000000000001', mv.book_id, mv.version, mv.manifest
+  FROM public.manifest_versions mv WHERE mv.book_id = 'bbbbbbbb-0000-4000-8000-000000000001' AND mv.version = 1;
+UPDATE public.books SET is_published = true, current_publication = 'b0000000-0000-4000-8000-000000000001'
+ WHERE id = 'bbbbbbbb-0000-4000-8000-000000000001';
 
 SELECT results_eq($$ SELECT current_version, status::text, status_detail FROM public.books
                       WHERE id = 'aaaaaaaa-0000-4000-8000-000000000001' $$,
@@ -481,12 +487,13 @@ SELECT throws_ok($$
   VALUES ('book_images', '11111111-1111-4111-8111-111111111111/aaaaaaaa-0000-4000-8000-000000000001/p1/evil.webp')
 $$, '42501', NULL, 'owner cannot upload into book_images');
 RESET ROLE;
--- Uploads stay service_role only: no INSERT/UPDATE/ALL policy mentions book_images.
+-- Uploads stay service_role only, except custom covers (20261219000000, limited
+-- to <owner>/<book>/covers/, see publishing.test.sql).
 -- (Owner DELETE is allowed since 20261217000000; see book_images_and_backfill.test.sql.)
-SELECT is((SELECT count(*)::int FROM pg_policies
+SELECT is((SELECT array_agg(policyname::text) FROM pg_policies
             WHERE schemaname = 'storage' AND tablename = 'objects' AND cmd IN ('INSERT', 'UPDATE', 'ALL')
               AND (COALESCE(qual, '') LIKE '%book_images%' OR COALESCE(with_check, '') LIKE '%book_images%')),
-          0, 'no INSERT/UPDATE policy exists for book_images (service_role only)');
+          ARRAY['Owners can upload custom covers'], 'the only INSERT/UPDATE policy for book_images is the custom cover upload');
 SET LOCAL ROLE anon;
 SELECT set_config('request.jwt.claims', '{"role":"anon"}', true);
 SELECT is((SELECT count(*)::int FROM storage.objects WHERE bucket_id = 'book_images'),
@@ -500,9 +507,8 @@ SELECT throws_ok($$ SELECT * FROM public.books $$, '42501', NULL, 'anon cannot r
 SELECT results_eq($$ SELECT id, slug, title FROM public.published_books ORDER BY id $$,
                   $$ VALUES ('bbbbbbbb-0000-4000-8000-000000000001'::uuid, 'mv-b-one'::text, 'B one'::text) $$,
                   'anon reads published books through published_books');
-SELECT results_eq($$ SELECT book_id FROM public.codex_manifests ORDER BY book_id $$,
-                  $$ VALUES ('bbbbbbbb-0000-4000-8000-000000000001'::uuid) $$,
-                  'anon still reads manifests of published books (policy via book_is_published)');
+SELECT throws_ok($$ SELECT book_id FROM public.codex_manifests $$, '42501', NULL,
+                 'anon cannot read live manifests, even of published books (phase 3)');
 SELECT throws_ok($$ SELECT * FROM public.save_manifest('aaaaaaaa-0000-4000-8000-000000000001', 1, '{}'::jsonb) $$,
                  '42501', NULL, 'anon cannot execute save_manifest');
 
