@@ -11,9 +11,14 @@
  *
  * It writes to that book (edit versions, restores) and uploads/deletes one
  * small PDF, so never point it at a shared or production project.
+ *
+ * The Phase 3 cases (publishing, slugs, covers) also need the Phase 3
+ * migration and the publish-book function served locally
+ * (`supabase functions serve`). They publish and unpublish the book a few
+ * times, which counts against the 20-per-hour publish limit.
  */
 import type { CodexManifest } from '@codex/ui/types';
-import { BackendError, type BackendErrorCode, type CodexBackend } from './backend';
+import { BackendError, type BackendErrorCode, type CodexBackend, type CoverFiles } from './backend';
 import { ensureBlockIds } from './manifestRules';
 import { createMockBackend, MOCK_DEMO_USER, type MockBackend } from './mock';
 
@@ -41,6 +46,15 @@ async function expectCode(p: Promise<unknown>, code: BackendErrorCode): Promise<
 
 function tinyPdf(name = 'contract-test.pdf'): File {
   return new File(['%PDF-1.4\n% codex contract test\n'], name, { type: 'application/pdf' });
+}
+
+/** Tiny stand-ins for prepared cover files: the server checks type and size, not pixels. */
+function fakeCoverFiles(): CoverFiles {
+  return {
+    image: new Blob(['RIFF....WEBPVP8 '], { type: 'image/webp' }),
+    icon192: new Blob(['\u0089PNG\r\n\u001a\n'], { type: 'image/png' }),
+    icon512: new Blob(['\u0089PNG\r\n\u001a\n'], { type: 'image/png' }),
+  };
 }
 
 function runContract(name: string, make: () => Promise<ContractContext>) {
@@ -196,6 +210,110 @@ function runContract(name: string, make: () => Promise<ContractContext>) {
       });
     });
 
+    describe('publishing (phase 3)', () => {
+      afterEach(async () => {
+        await b.unpublish(ctx.bookId).catch(() => undefined);
+      });
+
+      it('requires the rights confirmation and an own book', async () => {
+        await expectCode(b.publish(ctx.bookId, { confirmRights: false } as unknown as { confirmRights: true }), 'not_allowed');
+        await expectCode(b.publish(MISSING_ID, { confirmRights: true }), 'not_found');
+        expect((await b.getBook(ctx.bookId)).publication).toBeNull();
+      });
+
+      it('publishes a frozen copy, reports when it falls behind, updates and unpublishes', async () => {
+        const before = await b.getBook(ctx.bookId);
+        const pub = await b.publish(ctx.bookId, { confirmRights: true });
+        expect(pub.path).toBe(`/b/${before.slug}`);
+        expect(pub.version).toBe(before.currentVersion);
+        expect(pub.isBehind).toBe(false);
+
+        const published = await b.getBook(ctx.bookId);
+        expect(published.isPublished).toBe(true);
+        expect(published.publication).toMatchObject({ id: pub.id, version: pub.version, path: pub.path, isBehind: false });
+        expect((await b.listBooks()).find((x) => x.id === ctx.bookId)?.isPublished).toBe(true);
+
+        // A settings change after publishing puts the public copy behind.
+        await new Promise((r) => setTimeout(r, 5));
+        const changed = await b.updateBook(ctx.bookId, { description: `${before.description ?? ''} ` });
+        expect(changed.publication?.isBehind).toBe(true);
+        await b.updateBook(ctx.bookId, { description: before.description });
+
+        const again = await b.publish(ctx.bookId, { confirmRights: true });
+        expect(again.id).not.toBe(pub.id);
+        expect((await b.getBook(ctx.bookId)).publication).toMatchObject({ id: again.id, isBehind: false });
+
+        await b.unpublish(ctx.bookId);
+        const after = await b.getBook(ctx.bookId);
+        expect(after.isPublished).toBe(false);
+        expect(after.publication).toBeNull();
+        // Unpublishing an unpublished book is a no-op.
+        await expect(b.unpublish(ctx.bookId)).resolves.toBeUndefined();
+      });
+
+      it('never coalesces a save into the published version', async () => {
+        // A fresh edit version, which a second save would normally coalesce into…
+        const m0 = await b.getManifest(ctx.bookId);
+        const manifest = ensureBlockIds(m0.manifest);
+        manifest.meta = { ...manifest.meta, description: `before publish ${Date.now()}` };
+        const first = await b.saveManifest(ctx.bookId, m0.revision, manifest);
+        // …is frozen by publishing, so the next save starts a new version.
+        const pub = await b.publish(ctx.bookId, { confirmRights: true });
+        expect(pub.version).toBe(first.version);
+        manifest.meta = { ...manifest.meta, description: `after publish ${Date.now()}` };
+        const saved = await b.saveManifest(ctx.bookId, first.revision, manifest);
+        expect(saved.version).toBeGreaterThan(pub.version);
+        expect((await b.getBook(ctx.bookId)).publication?.isBehind).toBe(true);
+      });
+    });
+
+    describe('slugs (phase 3)', () => {
+      it('changes the slug while unpublished and refuses bad, taken or published changes', async () => {
+        const before = await b.getBook(ctx.bookId);
+        const err = await expectCode(b.updateBook(ctx.bookId, { slug: 'Not A Slug' }), 'unknown');
+        expect(err.message).toBe('invalid_slug');
+        expect(err.detail).toMatch(/lowercase/);
+        const fresh = `contract-${Date.now()}`;
+        try {
+          expect((await b.updateBook(ctx.bookId, { slug: fresh })).slug).toBe(fresh);
+          const other = (await b.listBooks()).find((x) => x.id !== ctx.bookId);
+          if (other) await expectCode(b.updateBook(ctx.bookId, { slug: other.slug }), 'slug_taken');
+          await b.publish(ctx.bookId, { confirmRights: true });
+          try {
+            await expectCode(b.updateBook(ctx.bookId, { slug: `${fresh}-x` }), 'not_allowed');
+            // The unchanged slug is not a change.
+            expect((await b.updateBook(ctx.bookId, { slug: fresh })).slug).toBe(fresh);
+          } finally {
+            await b.unpublish(ctx.bookId);
+          }
+        } finally {
+          await b.updateBook(ctx.bookId, { slug: before.slug });
+        }
+      });
+    });
+
+    describe('covers (phase 3)', () => {
+      it('stores a custom cover, refuses wrong files, and falls back on reset', async () => {
+        const before = await b.getBook(ctx.bookId);
+        const bad = { ...fakeCoverFiles(), image: new Blob(['x'], { type: 'image/gif' }) };
+        await expectCode(b.uploadCover(ctx.bookId, bad), 'invalid_file');
+        await expectCode(b.uploadCover(MISSING_ID, fakeCoverFiles()), 'not_found');
+        try {
+          const custom = await b.uploadCover(ctx.bookId, fakeCoverFiles());
+          expect(custom.coverSource).toBe('custom');
+          expect(typeof custom.coverUrl).toBe('string');
+          const listed = (await b.listBooks()).find((x) => x.id === ctx.bookId);
+          expect(typeof listed?.coverUrl).toBe('string');
+          // Replacing works too.
+          expect((await b.uploadCover(ctx.bookId, fakeCoverFiles())).coverSource).toBe('custom');
+        } finally {
+          const reset = await b.resetCover(ctx.bookId);
+          expect(reset.coverSource).not.toBe('custom');
+          expect(reset.coverSource).toBe(before.coverSource === 'custom' ? reset.coverSource : before.coverSource);
+        }
+      });
+    });
+
     describe('upload, re-parse and delete', () => {
       it('rejects files that are not PDFs', async () => {
         const notPdf = new File(['hello'], 'notes.txt', { type: 'text/plain' });
@@ -312,6 +430,104 @@ describe('restoreVersion validation (mock)', () => {
     expect(e.detail).toMatch(/id/i);
     expect(await mock.listVersions(garden)).toEqual(listBefore);
     expect((await mock.getManifest(garden)).version).toBe(good.version);
+  });
+});
+
+// Publishing details that need the mock's view of storage and its clock:
+// the public files, the frozen manifest and the rate limit. supabase.ts
+// leaves these to the publish-book function (supabase/functions/publish-book).
+describe('publishing, covers and files (mock)', () => {
+  let mock: MockBackend;
+  beforeEach(async () => {
+    mock = createMockBackend({ parseStepMs: 5, uploadStepMs: 1, autoProcessSeed: false });
+    await mock.auth.signIn(MOCK_DEMO_USER.email, MOCK_DEMO_USER.password);
+  });
+  afterEach(() => mock.debug.dispose());
+
+  it('freezes the current version without hidden blocks and copies only the images it uses', async () => {
+    const { garden } = mock.debug.seedIds;
+    const cur = await mock.getManifest(garden);
+    const manifest = ensureBlockIds(cur.manifest);
+    const image = (manifest.blocks ?? []).find((x) => x.type === 'image' && typeof x.src === 'string');
+    expect(image).toBeDefined();
+    image!.properties = { ...image!.properties, hidden: true };
+    await mock.saveManifest(garden, cur.revision, manifest);
+    const pub = await mock.publish(garden, { confirmRights: true });
+    const frozen = mock.debug.publishedManifest(garden)!;
+    expect(frozen.blocks?.some((x) => x.id === image!.id)).toBe(false);
+    const name = /^assets\/(.+)$/.exec(image!.src as string)![1];
+    const files = mock.debug.publicFiles();
+    expect(files.some((f) => f.endsWith(`/assets/${name}`))).toBe(false);
+    expect(files).toContain(`published/${garden}/${pub.id}/cover.webp`);
+    expect(files.every((f) => f.startsWith(`published/${garden}/${pub.id}/`))).toBe(true);
+
+    // Republishing replaces the old public files.
+    const again = await mock.publish(garden, { confirmRights: true });
+    expect(mock.debug.publicFiles().some((f) => f.includes(pub.id))).toBe(false);
+    expect(mock.debug.publicFiles().some((f) => f.includes(again.id))).toBe(true);
+    await mock.unpublish(garden);
+    expect(mock.debug.publicFiles()).toEqual([]);
+  });
+
+  it('refuses to publish a book without a converted version', async () => {
+    const { processing } = mock.debug.seedIds;
+    const err = await expectCode(mock.publish(processing, { confirmRights: true }), 'not_allowed');
+    expect(err.detail).toMatch(/no converted version/);
+  });
+
+  it('marks the copy behind when the cover changes', async () => {
+    const { garden } = mock.debug.seedIds;
+    await mock.publish(garden, { confirmRights: true });
+    const d = await mock.uploadCover(garden, fakeCoverFiles());
+    expect(d.publication?.isBehind).toBe(true);
+  });
+
+  it('limits publish and unpublish to 20 calls an hour, counting failures', async () => {
+    let t = Date.parse('2026-12-17T10:00:00Z');
+    const clocked = createMockBackend({ autoProcessSeed: false, now: () => t });
+    try {
+      await clocked.auth.signIn(MOCK_DEMO_USER.email, MOCK_DEMO_USER.password);
+      const { garden } = clocked.debug.seedIds;
+      for (let i = 0; i < 19; i++) await clocked.unpublish(garden);
+      await expectCode(clocked.publish(clocked.debug.seedIds.processing, { confirmRights: true }), 'not_allowed'); // 20th, fails but counts
+      await expectCode(clocked.publish(garden, { confirmRights: true }), 'rate_limited');
+      t += 60 * 60_000 + 1;
+      await expect(clocked.publish(garden, { confirmRights: true })).resolves.toMatchObject({ isBehind: false });
+    } finally {
+      clocked.debug.dispose();
+    }
+  });
+
+  it('unpublishes before deleting, so no public files are left behind', async () => {
+    const { garden } = mock.debug.seedIds;
+    await mock.publish(garden, { confirmRights: true });
+    expect(mock.debug.publicFiles().length).toBeGreaterThan(0);
+    await mock.deleteBook(garden);
+    expect(mock.debug.publicFiles()).toEqual([]);
+  });
+
+  it('removes the previous custom cover’s files on replace and reset', async () => {
+    const { bread } = mock.debug.seedIds;
+    const covers = () => mock.debug.filesOf(bread).filter((f) => f.includes('/covers/'));
+    expect((await mock.getBook(bread)).coverSource).toBe('none');
+    expect((await mock.getBook(bread)).coverUrl).toBeNull();
+    await mock.uploadCover(bread, fakeCoverFiles());
+    const first = covers();
+    expect(first).toHaveLength(3);
+    await mock.uploadCover(bread, fakeCoverFiles());
+    expect(covers()).toHaveLength(3);
+    expect(covers()).not.toEqual(first);
+    const reset = await mock.resetCover(bread);
+    expect(covers()).toEqual([]);
+    expect(reset.coverSource).toBe('none');
+  });
+
+  it('uses the parsed first page as the cover after a conversion', async () => {
+    const book = await mock.uploadPdf(tinyPdf());
+    await vi.waitFor(async () => expect((await mock.getBook(book.id)).status).toBe('completed'));
+    const d = await mock.getBook(book.id);
+    expect(d.coverSource).toBe('parsed');
+    expect(d.coverUrl).toBeTruthy();
   });
 });
 

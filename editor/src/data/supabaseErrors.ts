@@ -4,7 +4,16 @@
  */
 import { BackendError, type BackendErrorCode } from './backend';
 
-const RPC_CODES = new Set<BackendErrorCode>(['not_found', 'version_conflict', 'invalid_manifest', 'rate_limited']);
+const RPC_CODES = new Set<BackendErrorCode>([
+  'not_found',
+  'version_conflict',
+  'invalid_manifest',
+  'rate_limited',
+  // Phase 3: books_guard_update (slug rules) and set_custom_cover.
+  'not_allowed',
+  'slug_taken',
+  'invalid_file',
+]);
 
 interface ErrorLike {
   code?: unknown;
@@ -38,6 +47,13 @@ export function fromPostgrestError(err: unknown): BackendError {
   // save_manifest / restore_version: SQLSTATE P0001, message = the error code.
   if (code === 'P0001' && RPC_CODES.has(message as BackendErrorCode)) {
     return new BackendError(message as BackendErrorCode, message, details);
+  }
+  // Slug format refused by the books guard. Not a BackendErrorCode: the editor
+  // validates first (publishRules.slugProblem), so this is only a backstop.
+  if (code === 'P0001' && message === 'invalid_slug') return new BackendError('unknown', 'invalid_slug', details);
+  // Two renames racing past the guard's check end on the unique index.
+  if (code === '23505' && message.includes('books_slug_key')) {
+    return new BackendError('slug_taken', 'slug_taken', 'Another book already uses this address.');
   }
   switch (code) {
     case 'PT401':
@@ -108,4 +124,46 @@ export function fromHttpStatus(status: number, what: 'upload' | 'parse'): Backen
   }
   if (status === 429) return new BackendError('rate_limited', 'Too many requests, try again later.');
   return new BackendError('unknown', what === 'parse' ? 'The converter could not be started.' : 'The upload failed.');
+}
+
+const FUNCTION_CODES = new Set<BackendErrorCode>([
+  'not_found',
+  'version_conflict',
+  'invalid_manifest',
+  'rate_limited',
+  'invalid_file',
+  'not_allowed',
+  'slug_taken',
+  'not_authenticated',
+  'unknown',
+]);
+
+/**
+ * Edge function errors (supabase.functions.invoke). A non-2xx answer arrives
+ * as FunctionsHttpError with the Response in `context`; publish-book answers
+ * `{ error: <BackendErrorCode>, message: <safe text> }` (docs/phase-3/BACKEND.md).
+ */
+export async function fromFunctionError(err: unknown, fallback: string): Promise<BackendError> {
+  if (err instanceof BackendError) return err;
+  if (isNetworkError(err)) return new BackendError('network', 'Could not reach the server.');
+  const ctx = (err as { context?: unknown } | null)?.context as
+    | { status?: unknown; json?: () => Promise<unknown>; clone?: () => { json(): Promise<unknown> } }
+    | undefined;
+  const status = typeof ctx?.status === 'number' ? ctx.status : 0;
+  const body = await (async (): Promise<{ error?: unknown; message?: unknown } | null> => {
+    try {
+      const res = typeof ctx?.clone === 'function' ? ctx.clone() : ctx;
+      if (res && typeof res.json === 'function') return (await res.json()) as { error?: unknown; message?: unknown } | null;
+    } catch {
+      // Not JSON (gateway errors): fall back to the status.
+    }
+    return null;
+  })();
+  const code = str(body?.error) as BackendErrorCode;
+  const message = str(body?.message).slice(0, 500) || undefined;
+  if (FUNCTION_CODES.has(code)) return new BackendError(code, code === 'unknown' ? fallback : code, message);
+  if (status === 401) return new BackendError('not_authenticated', 'Your session has ended. Sign in again.');
+  if (status === 404) return new BackendError('not_found', 'Not found.');
+  if (status === 429) return new BackendError('rate_limited', 'Too many requests, try again later.');
+  return new BackendError('unknown', fallback);
 }

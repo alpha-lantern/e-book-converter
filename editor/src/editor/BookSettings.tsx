@@ -1,8 +1,10 @@
-import { useId, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { Alert } from '../components/Alert';
 import { TextAreaField, TextField } from '../components/Field';
 import { Tabs } from '../components/Tabs';
-import type { BookDetails, CodexBackend, EditableBookFields } from '../data/backend';
+import { BackendError, type BookDetails, type CodexBackend, type EditableBookFields } from '../data/backend';
+import { COVER_INPUT_ACCEPT, prepareCoverFiles } from '../data/coverFiles';
+import { isInvalidSlugError, slugProblem } from '../data/publishRules';
 import { btn, cx } from '../shared/ui';
 
 const SEO_TITLE_TARGET = 60;
@@ -25,14 +27,24 @@ interface Props {
   onBookChange(book: BookDetails): void;
 }
 
-/** Right panel: book details, SEO and the AI enhancer consent. */
+/** Right panel: book details and address, SEO, cover and the AI enhancer consent. */
 export function BookSettings(props: Props) {
   return (
     <Tabs
       label="Book settings"
       tabs={[
-        { id: 'details', label: 'Details', panel: <DetailsForm {...props} /> },
+        {
+          id: 'details',
+          label: 'Details',
+          panel: (
+            <div className="space-y-6">
+              <DetailsForm {...props} />
+              <SlugForm {...props} />
+            </div>
+          ),
+        },
         { id: 'seo', label: 'SEO', panel: <SeoForm {...props} /> },
+        { id: 'cover', label: 'Cover', panel: <CoverPanel {...props} /> },
         { id: 'ai', label: 'AI enhancer', panel: <EnhancerPanel {...props} /> },
       ]}
     />
@@ -84,6 +96,194 @@ function DetailsForm(props: Props) {
         {busy ? 'Updating…' : 'Update book details'}
       </button>
     </form>
+  );
+}
+
+function SlugForm({ backend, book, onBookChange }: Props) {
+  const [slug, setSlug] = useState(book.slug);
+  const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const published = book.publication !== null || book.isPublished;
+
+  // A publish or unpublish elsewhere on the page resets an unsaved draft.
+  // Only on a change: resetting on mount could overwrite what is being typed.
+  const seen = useRef({ slug: book.slug, published });
+  useEffect(() => {
+    if (seen.current.slug === book.slug && seen.current.published === published) return;
+    seen.current = { slug: book.slug, published };
+    setSlug(book.slug);
+    setError(null);
+  }, [book.slug, published]);
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (published) return;
+    const value = slug.trim();
+    const problem = slugProblem(value);
+    setMessage(null);
+    if (problem) return setError(problem);
+    if (value === book.slug) return setError(null);
+    setError(null);
+    setBusy(true);
+    try {
+      onBookChange(await backend.updateBook(book.id, { slug: value }));
+      setMessage({ tone: 'success', text: 'Web address updated.' });
+    } catch (err) {
+      if (err instanceof BackendError && err.code === 'slug_taken') setError('Another book already uses this address. Choose another one.');
+      else if (err instanceof BackendError && err.code === 'not_allowed') setError('Unpublish the book before changing its address.');
+      else if (isInvalidSlugError(err)) setError(err.detail ?? 'Use lowercase letters, digits and single hyphens.');
+      else setMessage({ tone: 'error', text: 'The address could not be saved. Try again.' });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form onSubmit={submit} noValidate className="space-y-4 border-t border-slate-200 pt-4">
+      <TextField
+        label="Web address"
+        value={slug}
+        maxLength={200}
+        readOnly={published}
+        spellCheck={false}
+        autoCapitalize="none"
+        autoComplete="off"
+        onChange={(e) => setSlug(e.target.value)}
+        error={error}
+        hint={
+          published ? (
+            <>
+              The book is published at <code>/b/{book.slug}</code>. Unpublish it to change the address; the current
+              link would stop working.
+            </>
+          ) : (
+            <>
+              The book’s link when published: <code>/b/{slug.trim() || '…'}</code>. Lowercase letters, digits and single
+              hyphens.
+            </>
+          )
+        }
+      />
+      {message && <Alert tone={message.tone}>{message.text}</Alert>}
+      {!published && (
+        <button type="submit" className={btn.secondary} disabled={busy}>
+          {busy ? 'Updating…' : 'Update address'}
+        </button>
+      )}
+    </form>
+  );
+}
+
+const COVER_SOURCE_TEXT: Record<BookDetails['coverSource'], string> = {
+  custom: 'Your uploaded cover.',
+  parsed: 'The first page of the PDF.',
+  none: 'No cover yet. Upload an image, or convert the book again to use its first page.',
+};
+
+function CoverPanel({ backend, book, onBookChange }: Props) {
+  const id = useId();
+  const input = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState<'upload' | 'reset' | null>(null);
+  const [message, setMessage] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
+  const [broken, setBroken] = useState(false);
+
+  useEffect(() => setBroken(false), [book.coverUrl]);
+
+  async function onFile(file: File | undefined) {
+    if (input.current) input.current.value = '';
+    if (!file) return;
+    setBusy('upload');
+    setMessage(null);
+    try {
+      const files = await prepareCoverFiles(file);
+      onBookChange(await backend.uploadCover(book.id, files));
+      setMessage({ tone: 'success', text: 'Cover updated.' });
+    } catch (err) {
+      setMessage({
+        tone: 'error',
+        text:
+          err instanceof BackendError && err.detail
+            ? err.detail
+            : err instanceof BackendError && err.code === 'network'
+              ? 'Could not reach Codex. Check your connection and try again.'
+              : 'The cover could not be uploaded. Try again.',
+      });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function reset() {
+    setBusy('reset');
+    setMessage(null);
+    try {
+      const next = await backend.resetCover(book.id);
+      onBookChange(next);
+      setMessage({
+        tone: 'success',
+        text: next.coverSource === 'parsed' ? 'The first page of the PDF is the cover again.' : 'The uploaded cover was removed.',
+      });
+    } catch {
+      setMessage({ tone: 'error', text: 'The cover could not be changed. Try again.' });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-start gap-4">
+        {book.coverUrl && !broken ? (
+          <img
+            src={book.coverUrl}
+            alt={`Cover of ${book.title}`}
+            onError={() => setBroken(true)}
+            className="h-40 w-28 shrink-0 rounded border border-slate-200 bg-white object-contain"
+          />
+        ) : (
+          <div
+            role="img"
+            aria-label="No cover"
+            className="flex h-40 w-28 shrink-0 items-center justify-center rounded border border-dashed border-slate-300 bg-slate-100 text-center text-xs text-slate-600"
+          >
+            No cover
+          </div>
+        )}
+        <p className="text-sm text-slate-800">{COVER_SOURCE_TEXT[book.coverSource]}</p>
+      </div>
+      <input
+        ref={input}
+        id={`${id}-file`}
+        type="file"
+        accept={COVER_INPUT_ACCEPT}
+        className="sr-only"
+        tabIndex={-1}
+        aria-label="Cover image file"
+        onChange={(e) => void onFile(e.target.files?.[0])}
+      />
+      <p id={`${id}-hint`} className="text-sm text-slate-600">
+        PNG, JPEG or WebP, up to 10 MB. Codex redraws the image, which removes hidden data such as camera details and
+        location. A published book keeps its old cover until you update it.
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          className={btn.primary}
+          disabled={busy !== null}
+          aria-describedby={`${id}-hint`}
+          onClick={() => input.current?.click()}
+        >
+          {busy === 'upload' ? 'Uploading…' : 'Upload cover'}
+        </button>
+        {book.coverSource === 'custom' && (
+          <button type="button" className={btn.secondary} disabled={busy !== null} onClick={() => void reset()}>
+            {busy === 'reset' ? 'Working…' : 'Use first page'}
+          </button>
+        )}
+      </div>
+      {message && <Alert tone={message.tone}>{message.text}</Alert>}
+    </div>
   );
 }
 
