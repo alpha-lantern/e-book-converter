@@ -250,9 +250,9 @@ AS $$
             jsonb_set(p_manifest, '{blocks}', COALESCE((
                 SELECT jsonb_agg(e.b ORDER BY e.o)
                   FROM jsonb_array_elements(p_manifest -> 'blocks') WITH ORDINALITY AS e(b, o)
-                 WHERE NOT (jsonb_typeof(e.b) = 'object'
-                            AND jsonb_typeof(e.b -> 'properties') = 'object'
-                            AND (e.b -> 'properties' -> 'hidden') = 'true'::jsonb)
+                 -- IS DISTINCT FROM: a block without properties gives NULL here
+                 -- and must be kept (NOT (NULL) would drop it).
+                 WHERE (e.b -> 'properties' -> 'hidden') IS DISTINCT FROM 'true'::jsonb
             ), '[]'::jsonb))
         ELSE p_manifest
     END;
