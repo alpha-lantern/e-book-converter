@@ -45,6 +45,7 @@ They apply in this order:
 | `20261218000000_save_rate_limit_and_restore_validation` | save rate limit, restore checks |
 | `20261219000000_publishing_and_covers` | publications, `publish-book` RPCs, covers, public `published` bucket, `get_published_book`; drops anon reads of `codex_manifests` |
 | `20261220000000_strip_hidden_chapters` | hidden headings are also removed from the published table of contents |
+| `20261221000000_unlist_published_books` | `published_books` is service_role only: readers reach a book only through its link |
 
 - [ ] Save the output. Look for the backfill NOTICE of `20261216000000`.
 - [ ] Any book that was marked published before is now private (it has no frozen copy). Republish it from
@@ -193,11 +194,9 @@ Cloudflare.
 ## Open risks to check after deploying
 
 - **Image caching after unpublish.** `publish-book` copies public images with
-  `Cache-Control: public, max-age=31536000, immutable` (paths are unique per publication). Browsers that
-  already loaded an image keep it. Whether Supabase's CDN keeps serving a deleted file depends on the plan
+  `Cache-Control: public, max-age=86400` (one day, chosen to bound takedowns). Browsers that
+  already loaded an image keep it for up to a day. Whether Supabase's CDN keeps serving a deleted file depends on the plan
   (cache purge on delete is a paid "Smart CDN" feature). If step 8 shows images staying up after
-  unpublishing, lower the value in `supabase/functions/publish-book/index.ts` (`PUBLISHED_CACHE_CONTROL`)
+  unpublishing for longer than a day, lower the value in `supabase/functions/publish-book/index.ts` (`PUBLISHED_CACHE_CONTROL`)
   and redeploy the function.
-- **Every published book is listed publicly.** `published_books` (anon) lists the slug, title and
-  description of every published book. "Anyone with the link" is in practice "anyone".
 - **Edge function time limit** for books with many hundreds of images was not measured.

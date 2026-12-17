@@ -60,7 +60,7 @@ SELECT ok(NOT has_function_privilege('authenticated', 'public.record_parse_versi
 SELECT ok(has_function_privilege('service_role', 'public.record_parse_version(uuid,integer,jsonb,text,boolean)', 'EXECUTE'),
           'service_role can execute record_parse_version');
 SELECT ok(NOT has_table_privilege('anon', 'public.books', 'SELECT'), 'anon has no SELECT on books');
-SELECT ok(has_table_privilege('anon', 'public.published_books', 'SELECT'), 'anon can SELECT published_books');
+SELECT ok(NOT has_table_privilege('anon', 'public.published_books', 'SELECT'), 'anon cannot list published_books (20261221000000)');
 SELECT ok(NOT has_table_privilege('authenticated', 'public.manifest_versions', 'INSERT')
           AND NOT has_table_privilege('authenticated', 'public.manifest_versions', 'UPDATE')
           AND NOT has_table_privilege('authenticated', 'public.manifest_versions', 'DELETE'),
@@ -504,9 +504,8 @@ SELECT is((SELECT count(*)::int FROM storage.objects WHERE bucket_id = 'book_ima
 -- ---------------------------------------------------------------------------
 SELECT throws_ok($$ SELECT * FROM public.manifest_versions $$, '42501', NULL, 'anon cannot read manifest_versions');
 SELECT throws_ok($$ SELECT * FROM public.books $$, '42501', NULL, 'anon cannot read the books table');
-SELECT results_eq($$ SELECT id, slug, title FROM public.published_books ORDER BY id $$,
-                  $$ VALUES ('bbbbbbbb-0000-4000-8000-000000000001'::uuid, 'mv-b-one'::text, 'B one'::text) $$,
-                  'anon reads published books through published_books');
+SELECT throws_ok($$ SELECT id, slug, title FROM public.published_books $$, '42501', NULL,
+                 'anon cannot list published books');
 SELECT throws_ok($$ SELECT book_id FROM public.codex_manifests $$, '42501', NULL,
                  'anon cannot read live manifests, even of published books (phase 3)');
 SELECT throws_ok($$ SELECT * FROM public.save_manifest('aaaaaaaa-0000-4000-8000-000000000001', 1, '{}'::jsonb) $$,

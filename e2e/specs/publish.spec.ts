@@ -167,8 +167,8 @@ test.describe('publishing', () => {
         const img = await fetch(src);
         expect(img.status).toBe(200);
         expect(img.headers.get('content-type')).toMatch(/^image\//);
-        // publish-book copies with a long, immutable Cache-Control (per-publication paths).
-        expect(img.headers.get('cache-control')).toContain('immutable');
+        // publish-book copies with a one-day Cache-Control: it bounds how long a takedown takes.
+        expect(img.headers.get('cache-control')).toContain('max-age=86400');
       }
       const cover = page.getByRole('img', { name: `Cover of ${TITLE}` });
       await expect.poll(() => cover.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);

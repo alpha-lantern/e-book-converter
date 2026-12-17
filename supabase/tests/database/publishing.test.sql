@@ -347,11 +347,10 @@ SELECT is(public.get_published_book('pub-e-one') #>> '{manifest,blocks,0,content
 SELECT is(public.get_published_book('e-renamed'), NULL, 'an unpublished slug gives NULL');
 SELECT is(public.get_published_book('no-such-book'), NULL, 'an unknown slug gives NULL (same answer)');
 SELECT is(public.get_published_book(NULL), NULL, 'a NULL slug gives NULL');
-SELECT results_eq($$ SELECT id, title, publication_id, has_cover FROM public.published_books ORDER BY id $$,
-                  $$ VALUES ('eeeeeeee-0000-4000-8000-000000000001'::uuid, 'E one'::text,
-                             'a0000000-0000-4000-8000-000000000004'::uuid, true) $$,
-                  'published_books lists published books with the frozen title and the publication');
-SELECT ok((SELECT published_at IS NOT NULL FROM public.published_books), 'published_books has published_at');
+SELECT throws_ok($$ SELECT id FROM public.published_books $$, '42501', NULL,
+                 'anon cannot list published books (reachable only by slug)');
+SELECT ok(NOT has_table_privilege('authenticated', 'public.published_books', 'SELECT'),
+          'authenticated cannot list published books either');
 SELECT throws_ok($$ SELECT * FROM public.codex_manifests $$, '42501', NULL,
                  'anon cannot read codex_manifests, even of a published book');
 SELECT throws_ok($$ SELECT * FROM public.widgets $$, '42501', NULL, 'anon cannot read widgets');
@@ -490,7 +489,8 @@ SELECT results_eq($$ SELECT is_published, current_publication,
 SET LOCAL ROLE anon;
 SELECT set_config('request.jwt.claims', '{"role":"anon"}', true);
 SELECT is(public.get_published_book('pub-e-one'), NULL, 'an unpublished book is no longer readable');
-SELECT is((SELECT count(*)::int FROM public.published_books), 0, 'published_books is empty again');
+SELECT is((SELECT count(*)::int FROM public.publications
+             WHERE book_id = 'eeeeeeee-0000-4000-8000-000000000001'), 0, 'no publication row remains');
 RESET ROLE;
 
 -- ---------------------------------------------------------------------------

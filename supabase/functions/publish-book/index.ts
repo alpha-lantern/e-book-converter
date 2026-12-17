@@ -33,7 +33,9 @@ const SUPABASE_ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY");
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
 const ALLOWED_ORIGINS = parseAllowedOrigins(Deno.env.get("ALLOWED_ORIGINS"));
 
-const PUBLISHED_CACHE_CONTROL = "public, max-age=31536000, immutable";
+// One day: paths are unique per publication, but after unpublishing, browsers and the
+// Storage CDN may keep serving cached copies until this expires (takedown bound).
+const PUBLISHED_CACHE_CONTROL = "public, max-age=86400";
 const LIST_PAGE = 1000;
 const REMOVE_BATCH = 1000;
 const BOOK_COLUMNS = "id, owner_id, slug, current_version, custom_cover_id, parsed_cover_prefix, current_publication";
