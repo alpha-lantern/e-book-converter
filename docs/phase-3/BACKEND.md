@@ -165,7 +165,7 @@ NEXT_PUBLIC_SUPABASE_URL=… SUPABASE_SERVICE_ROLE_KEY=… python supabase/scrip
 | --- | --- | --- |
 | `supabase/tests/database/publishing.test.sql` | 116 | `supabase test db` (CI job "Database (migrations + pgTAP)") |
 | `supabase/functions/publish-book/handler_test.ts` | 17 | `deno test --no-lock supabase/functions/` (CI job "Edge functions (Deno tests)", which also runs trigger-parser's 10) |
-| `supabase/tests/scripts/test_sweep_published.py` | 9 | `python -m pytest supabase/tests/scripts` (**not collected by CI yet**; CI's pytest runs `engine/tests` only) |
+| `supabase/tests/scripts/test_sweep_published.py` | 9 | `python -m pytest supabase/tests/scripts` (CI job "Engine tests") |
 
 ## Deploy steps (owner)
 
