@@ -21,6 +21,10 @@ const { title, description, keywords, canonical, og = [], manifest, forceNoindex
 // Set PUBLIC_NOINDEX=false at build time to allow indexing.
 const noindex = forceNoindex || import.meta.env.PUBLIC_NOINDEX !== 'false';
 
+// Published books pass their own manifest. In the static build every other page
+// links the reader-wide one that @vite-pwa/astro writes, so browsers offer to install it.
+const manifestHref = manifest ?? (__CODEX_STATIC_PWA__ ? `${import.meta.env.BASE_URL.replace(/\/?$/, '/')}manifest.webmanifest` : undefined);
+
 // Blocks set style attributes (aspect ratios, manifest styles). Astro's CSP keeps
 // <style> elements to its own hashes; attributes need their own directive, which
 // security.csp.directives does not accept (nor does the type below), so it is
@@ -44,7 +48,7 @@ Astro.csp?.insertDirective("style-src-attr 'unsafe-inline'" as CspDirective);
     {keywords && <meta name="keywords" content={keywords.join(', ')} />}
     {canonical && <link rel="canonical" href={canonical} />}
     {og.map((tag) => <meta property={tag.property} content={tag.content} />)}
-    {manifest && <link rel="manifest" href={manifest} />}
+    {manifestHref && <link rel="manifest" href={manifestHref} />}
 
     <script>
       // The reader-wide PWA exists only in the static build; published books
