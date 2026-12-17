@@ -11,13 +11,15 @@ interface Props {
   og?: Array<{ property: string; content: string }>;
   /** Web app manifest of the page (published books have their own). */
   manifest?: string;
+  /** Always send noindex for this page, whatever PUBLIC_NOINDEX says. */
+  forceNoindex?: boolean;
 }
 
-const { title, description, keywords, canonical, og = [], manifest } = Astro.props;
+const { title, description, keywords, canonical, og = [], manifest, forceNoindex = false } = Astro.props;
 
 // Until launch the reader asks search engines not to index it (CONTRACTS section 6).
 // Set PUBLIC_NOINDEX=false at build time to allow indexing.
-const noindex = import.meta.env.PUBLIC_NOINDEX !== 'false';
+const noindex = forceNoindex || import.meta.env.PUBLIC_NOINDEX !== 'false';
 
 // Blocks set style attributes (aspect ratios, manifest styles). Astro's CSP keeps
 // <style> elements to its own hashes; attributes need their own directive, which

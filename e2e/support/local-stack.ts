@@ -49,7 +49,8 @@ export interface TestUser {
   password: string;
 }
 
-function adminHeaders(env: StackEnv): Record<string, string> {
+/** Service-role headers for test setup and checks. LOCAL stack only (stackEnv() enforces it). */
+export function adminHeaders(env: StackEnv): Record<string, string> {
   return {
     apikey: env.serviceRoleKey,
     Authorization: `Bearer ${env.serviceRoleKey}`,

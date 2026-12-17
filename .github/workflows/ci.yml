@@ -38,6 +38,10 @@ jobs:
           PYTHONPATH: engine
         run: python -m pytest engine/tests -q
 
+      # Sweep of orphaned images and published folders (all HTTP mocked).
+      - name: Run Supabase script tests
+        run: python -m pytest supabase/tests/scripts -q
+
   ocr:
     name: OCR tests (Tesseract)
     runs-on: ubuntu-latest
@@ -162,6 +166,14 @@ jobs:
       - name: Reader build
         run: npm run -w reader build
 
+      # Hosted target (Cloudflare Worker, /b/<slug>). Placeholder Supabase values:
+      # nothing is called at build time; the e2e job builds it against the local stack.
+      - name: Reader build (hosted)
+        env:
+          PUBLIC_SUPABASE_URL: http://127.0.0.1:54321
+          PUBLIC_SUPABASE_ANON_KEY: build-check-placeholder
+        run: npm run -w reader build:hosted
+
       - name: e2e type-check (specs compile; they run in the e2e job)
         run: npm run -w e2e check
 
@@ -251,9 +263,9 @@ jobs:
         if: always()
         run: supabase stop --no-backup
 
-  # Full-stack browser tests (e2e/). Manual only until the editor exists: run it
-  # from the Actions tab ("Run workflow"). Most specs are test.fixme until then;
-  # the API isolation spec already runs. Local stack only, no secrets.
+  # Full-stack browser tests (e2e/). Manual only: run it from the Actions tab
+  # ("Run workflow"). Local stack, local edge functions (publish-book) and the
+  # hosted reader in workerd. No secrets.
   e2e:
     name: End-to-end (Playwright, local stack)
     if: github.event_name == 'workflow_dispatch'
@@ -310,13 +322,43 @@ jobs:
           } >> "$GITHUB_ENV"
           rm -f "$RUNNER_TEMP/stack.env"
 
+      # publish-book (and trigger-parser) on the local edge runtime, with CORS
+      # for the editor that Playwright starts. The env file holds no secrets.
+      - name: Serve edge functions (background)
+        run: |
+          set -euo pipefail
+          printf 'ALLOWED_ORIGINS=http://127.0.0.1:5173\n' > "$RUNNER_TEMP/functions.env"
+          nohup supabase functions serve --env-file "$RUNNER_TEMP/functions.env" > "$RUNNER_TEMP/functions.log" 2>&1 &
+          for i in $(seq 1 60); do
+            code="$(curl -s -o /dev/null -w '%{http_code}' -X OPTIONS \
+              -H 'Origin: http://127.0.0.1:5173' "$SUPABASE_URL/functions/v1/publish-book" || true)"
+            if [ "$code" = "204" ]; then echo "publish-book is up"; exit 0; fi
+            sleep 2
+          done
+          echo "::error::publish-book did not come up (last HTTP $code)"
+          cat "$RUNNER_TEMP/functions.log" || true
+          exit 1
+
+      # The hosted reader against the local stack; Playwright runs `astro preview`
+      # (workerd) on it (E2E_START_READER). PUBLIC_* values are inlined at build time.
+      - name: Build hosted reader for the local stack
+        run: |
+          PUBLIC_SUPABASE_URL="$SUPABASE_URL" PUBLIC_SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY" \
+            npm run -w reader build:hosted
+
       - name: Start dev worker (background)
         run: nohup python scripts/dev_worker.py > "$RUNNER_TEMP/worker.log" 2>&1 &
 
       - name: Run Playwright
         env:
           E2E_START_EDITOR: '1'
+          E2E_START_READER: '1'
+          READER_URL: http://127.0.0.1:4321
         run: npm run -w e2e test
+
+      - name: Edge functions log
+        if: always()
+        run: cat "$RUNNER_TEMP/functions.log" || true
 
       - name: Worker log
         if: always()

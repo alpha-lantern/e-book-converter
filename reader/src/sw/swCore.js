@@ -51,6 +51,22 @@ export function isNewerPublication(currentId, seenId) {
   return typeof seenId === 'string' && seenId !== '' && seenId !== currentId;
 }
 
+/**
+ * Absolute URL of a cache entry. The worker's config lists same-origin files
+ * root-relative ("/favicon.svg", "/b/<slug>/manifest.webmanifest"); they must
+ * be resolved before `new URL(...).origin` and before they become cache keys.
+ * @param {string} url
+ * @param {string} base absolute URL to resolve against (the scope URL)
+ * @returns {string | null} null for a value that is not a URL
+ */
+export function absoluteUrl(url, base) {
+  try {
+    return new URL(url, base).href;
+  } catch {
+    return null;
+  }
+}
+
 const SAME_ORIGIN_ASSET_RE = /^\/(?:_astro\/|icons\/|favicon\.(?:svg|ico)$)/;
 
 /**

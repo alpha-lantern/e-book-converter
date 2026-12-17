@@ -15,3 +15,5 @@ interface ImportMeta {
 
 /** True in the static build (reader-wide PWA), false in the hosted target. Set in astro.config.mjs. */
 declare const __CODEX_STATIC_PWA__: boolean;
+/** True in the hosted (Cloudflare) build: `/` is a minimal landing page, not the bundled book. */
+declare const __CODEX_HOSTED__: boolean;

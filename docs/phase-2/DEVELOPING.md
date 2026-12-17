@@ -93,6 +93,7 @@ API, and delete them afterwards.
 | `isolation.spec.ts` (API) | user B can't read A's book, versions, PDF or images, save over it, or re-queue it |
 | `isolation.spec.ts` (UI) | B's library doesn't show A's book; a direct link shows "Book not found" |
 | `convert-edit.spec.ts` | sign in → upload → conversion → edit → autosave → reload → restore (with keystrokes typed just before it) → preview → delete (versions, PDF and images gone) |
+| `publish.spec.ts` | Phase 3: convert with cover → publish (rights required) → public page without a session → anonymous refusals → update, hide, custom cover → slug lock → offline reload → unpublish → delete while published. Needs `publish-book` served and the hosted reader (`E2E_START_READER=1`, built with `build:hosted` against the local stack) |
 | `signup.spec.ts` | open sign-up (email confirmation through Mailpit when it is on), sign out and in again; weak password rejected |
 
 No spec is `fixme` any more. The editor that Playwright starts gets
@@ -134,4 +135,4 @@ the canvas away, the editor saves what is pending and waits for it
 - **web:** `npm ci` at the root, then codex-ui and reader check/test/build, and the e2e type-check.
 - **editor:** skipped until `editor/package.json` exists.
 - **supabase:** local stack, `supabase test db`. No secrets.
-- **e2e:** manual only. Run it with "Run workflow" (`workflow_dispatch`).
+- **e2e:** manual only. Run it with "Run workflow" (`workflow_dispatch`). It also serves the edge functions (`supabase functions serve`, `ALLOWED_ORIGINS=http://127.0.0.1:5173`), builds the hosted reader against the local stack and runs it with `astro preview` on port 4321.
