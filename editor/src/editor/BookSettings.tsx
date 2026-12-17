@@ -107,7 +107,11 @@ function SlugForm({ backend, book, onBookChange }: Props) {
   const published = book.publication !== null || book.isPublished;
 
   // A publish or unpublish elsewhere on the page resets an unsaved draft.
+  // Only on a change: resetting on mount could overwrite what is being typed.
+  const seen = useRef({ slug: book.slug, published });
   useEffect(() => {
+    if (seen.current.slug === book.slug && seen.current.published === published) return;
+    seen.current = { slug: book.slug, published };
     setSlug(book.slug);
     setError(null);
   }, [book.slug, published]);
