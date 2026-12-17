@@ -51,7 +51,9 @@ Service workers need a secure context; `localhost` counts. To try the offline co
 
 ## Deploying to Cloudflare (owner)
 
-The Astro 6 Cloudflare adapter (`@astrojs/cloudflare` 13) builds a **Cloudflare Worker with static assets**, not a Pages Functions project. Cloudflare now recommends Workers for new full-stack projects. The free plan covers it (100 000 Worker requests a day; static asset requests are free). The settings live in `reader/wrangler.jsonc` (Worker name `codex-reader`).
+The Astro 7 Cloudflare adapter (`@astrojs/cloudflare` 14) builds a **Cloudflare Worker with static assets**, not a Pages Functions project. Cloudflare now recommends Workers for new full-stack projects. The free plan covers it (100 000 Worker requests a day; static asset requests are free). The settings live in `reader/wrangler.jsonc` (Worker name `codex-reader`).
+
+The reader stays on adapter 14 on purpose. Adapter 15 drops Wrangler and `wrangler.jsonc` in favour of the new `cf` CLI and a `cloudflare.config.ts`, which changes the deploy commands below and the Workers Builds settings. Moving to it is a separate step.
 
 These steps are for the owner. The agents never deploy.
 
@@ -59,7 +61,7 @@ These steps are for the owner. The agents never deploy.
 
 1. Workers & Pages → Create → Import a repository → this repo.
 2. Root directory: `reader`. Build command: `cd .. && npm ci && npm run -w reader build:hosted`. Deploy command: `npx wrangler deploy`. The build writes `reader/.wrangler/deploy/config.json`, which points wrangler at `dist/server/wrangler.json`.
-3. Build variables: `PUBLIC_SUPABASE_URL` (production project URL), `PUBLIC_SUPABASE_ANON_KEY` (production anon key), `PUBLIC_NOINDEX` unset (noindex stays on), Node 22.12 or later (`NODE_VERSION=22`).
+3. Build variables: `PUBLIC_SUPABASE_URL` (production project URL), `PUBLIC_SUPABASE_ANON_KEY` (production anon key), `PUBLIC_NOINDEX` unset (noindex stays on), Node 22.23.4 or later, which Astro 7 requires (`NODE_VERSION=22` gives the latest 22.x).
 4. Production branch: whichever branch the owner chooses to deploy from (not `main` until the revamp merges there).
 5. Optional: add a custom domain to the Worker. Then set the editor's `VITE_READER_URL` to the reader's URL so **Copy link** points at it.
 
@@ -113,7 +115,7 @@ cd reader && npx wrangler login && npx wrangler deploy
 
 ## Known gaps
 
-- **The deploy target is a Worker, not Pages.** Decision 5 says "Cloudflare Pages", but the Astro 6 adapter only targets Workers. Same account, same free plan, a different product page in the dashboard.
+- **The deploy target is a Worker, not Pages.** Decision 5 says "Cloudflare Pages", but the Astro Cloudflare adapter only targets Workers. Same account, same free plan, a different product page in the dashboard.
 - **No edge caching of `/b/*` yet.** `s-maxage=60` is set, but Workers responses are not cached by Cloudflare's CDN unless the Worker uses the Cache API. Every page view, manifest and `sw.js` request calls `get_published_book`. That is fine at demo scale; add Cache API caching before real traffic.
 - **The whole manifest is in the page.** The island receives the full manifest as props, as the static reader always has. A book near the 5 MB limit makes a page of that size.
 - **Build-time configuration.** Changing the Supabase project means a rebuild.

@@ -10,7 +10,7 @@ this guide touches the hosted project.
 
 ## Prerequisites
 
-- Docker (running), the Supabase CLI (CI pins 2.106.0), Node 22, Python 3.12.
+- Docker (running), the Supabase CLI (CI pins 2.106.0), Node 22 (22.23.4 or later, required by Astro 7), Python 3.12.
 - `npm install` at the repo root. One install covers every npm workspace:
   `packages/codex-ui`, `reader`, `editor` and `e2e`.
 - The Python venv. `./dev` creates it on first use from `engine/requirements.txt`.
