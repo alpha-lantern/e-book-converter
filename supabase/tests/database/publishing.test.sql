@@ -489,9 +489,9 @@ SELECT results_eq($$ SELECT is_published, current_publication,
 SET LOCAL ROLE anon;
 SELECT set_config('request.jwt.claims', '{"role":"anon"}', true);
 SELECT is(public.get_published_book('pub-e-one'), NULL, 'an unpublished book is no longer readable');
+RESET ROLE;
 SELECT is((SELECT count(*)::int FROM public.publications
              WHERE book_id = 'eeeeeeee-0000-4000-8000-000000000001'), 0, 'no publication row remains');
-RESET ROLE;
 
 -- ---------------------------------------------------------------------------
 -- Rate limit: 20 publish/unpublish calls per user per hour
