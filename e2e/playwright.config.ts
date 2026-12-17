@@ -4,6 +4,10 @@ import { fileURLToPath } from 'node:url';
 import { defineConfig, devices } from '@playwright/test';
 
 const here = dirname(fileURLToPath(import.meta.url));
+
+// One id per run, shared by every worker process (a failed test restarts the
+// worker): specs that build on earlier steps find their data by it.
+process.env.E2E_RUN_ID ??= `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 const repoRoot = resolve(here, '..');
 
 /** Where the editor runs. `./dev e2e` and CI start it themselves when E2E_START_EDITOR=1. */

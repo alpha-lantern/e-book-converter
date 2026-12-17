@@ -13,8 +13,11 @@
  *   -> unpublish (404, public files gone) -> slug change allowed
  *   -> deleting a published book removes its public files.
  *
- * The steps share one book, so they run serially. Not run locally by the
- * integration agent: CI's e2e job (workflow_dispatch) or `./dev e2e`.
+ * The steps share one book and run in file order (one worker). They are not a
+ * serial group, so a failure does not hide the later checks: each step finds
+ * the book by its per-run title (E2E_RUN_ID, set in playwright.config.ts).
+ * Not run locally by the integration agent: CI's e2e job (workflow_dispatch)
+ * or `./dev e2e`.
  */
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -24,6 +27,7 @@ import { signInApi, userHeaders, type StackEnv } from '../support/local-stack';
 import {
   bookAdmin,
   currentImagesAdmin,
+  findBookIdByTitle,
   listFilesAdmin,
   makePng,
   readerUrl,
@@ -34,13 +38,18 @@ const IMAGE_PDF = resolve(SAMPLE_PDF, '../h_image_caption.pdf');
 const FIRST_TEXT = 'Bedtime stories grew longer';
 const HIDE_TEXT = 'Borrowed tools have a way of disappearing';
 
-const RUN = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+const RUN = process.env.E2E_RUN_ID ?? `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 const TITLE = `publish-e2e-${RUN}`;
 const PUBLIC_IMAGE_PREFIX = '/storage/v1/object/public/published/';
 
 let bookId = '';
 
-test.describe.configure({ mode: 'serial' });
+// Every step after the upload needs the book; find it again after a worker restart.
+test.beforeEach(async ({ stack }, testInfo) => {
+  if (bookId || testInfo.title.startsWith('upload and convert')) return;
+  bookId = (await findBookIdByTitle(stack, TITLE)) ?? '';
+  test.skip(!bookId, 'the upload step did not create the book');
+});
 
 async function openBook(page: Page) {
   await page.goto(`/books/${bookId}`);
@@ -173,6 +182,14 @@ test.describe('publishing', () => {
       const figure = page.locator('figure img').first();
       await figure.scrollIntoViewIfNeeded();
       await expect.poll(() => figure.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+
+      // The per-book web app manifest (cached by the offline worker).
+      const wm = await fetch(`${readerUrl()}/b/${row.slug}/manifest.webmanifest`);
+      expect(wm.status, 'manifest.webmanifest').toBe(200);
+      expect(((await wm.json()) as { scope?: string }).scope).toBe(`/b/${row.slug}/`);
+      const sw = await fetch(`${readerUrl()}/b/${row.slug}/sw.js`);
+      expect(sw.status, 'sw.js').toBe(200);
+      expect(sw.headers.get('content-type')).toContain('javascript');
 
       // No-slash form redirects to the scope URL.
       const bare = await fetch(`${readerUrl()}/b/${row.slug}`, { redirect: 'manual' });
@@ -339,7 +356,23 @@ test.describe('publishing', () => {
       await page.evaluate(async () => {
         await navigator.serviceWorker.ready;
       });
-      await expect(page.getByText('Available offline')).toBeVisible({ timeout: 90_000 });
+      try {
+        await expect(page.getByText('Available offline')).toBeVisible({ timeout: 90_000 });
+      } catch (err) {
+        // What the worker managed to cache, for the CI log.
+        const state = await page.evaluate(async () => {
+          const out: Record<string, string[]> = {};
+          for (const name of await caches.keys()) {
+            out[name] = (await (await caches.open(name)).keys()).map((r) => r.url);
+          }
+          const visible = Array.from(document.querySelectorAll<HTMLElement>('#codex-offline [data-state]'))
+            .filter((el) => !el.hidden)
+            .map((el) => el.dataset.state ?? '');
+          return { caches: out, indicator: visible };
+        });
+        console.log('offline diagnostics:', JSON.stringify(state, null, 1));
+        throw err;
+      }
 
       await context.setOffline(true);
       await page.reload();
