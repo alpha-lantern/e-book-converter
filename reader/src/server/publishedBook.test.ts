@@ -60,15 +60,15 @@ describe('parsePublishedBook', () => {
 });
 
 describe('fetchPublishedBook', () => {
-  it('POSTs the slug to the RPC with the anon key', async () => {
+  it('GETs the RPC with the slug and the anon key', async () => {
     const fetch = fakeFetch(JSON.stringify(rpcRow()));
     const book = await fetchPublishedBook('a-calm-book', config(fetch));
     expect(book?.publicationId).toBe(PUB_ID);
     expect(fetch).toHaveBeenCalledTimes(1);
     const [url, init] = fetch.mock.calls[0];
-    expect(url).toBe(`${SUPABASE_URL}/rest/v1/rpc/get_published_book`);
-    expect(init?.method).toBe('POST');
-    expect(JSON.parse(String(init?.body))).toEqual({ p_slug: 'a-calm-book' });
+    expect(url).toBe(`${SUPABASE_URL}/rest/v1/rpc/get_published_book?p_slug=a-calm-book`);
+    expect(init?.method).toBe('GET');
+    expect(init?.body).toBeUndefined();
     expect((init?.headers as Record<string, string>).apikey).toBe('anon-key');
     expect((init?.headers as Record<string, string>).Authorization).toBe('Bearer anon-key');
   });
@@ -76,7 +76,7 @@ describe('fetchPublishedBook', () => {
   it('strips a path from the Supabase URL', async () => {
     const fetch = fakeFetch('null');
     await fetchPublishedBook('x', { supabaseUrl: `${SUPABASE_URL}/some/path/`, anonKey: 'k', fetch });
-    expect(fetch.mock.calls[0][0]).toBe(`${SUPABASE_URL}/rest/v1/rpc/get_published_book`);
+    expect(fetch.mock.calls[0][0]).toBe(`${SUPABASE_URL}/rest/v1/rpc/get_published_book?p_slug=x`);
   });
 
   it.each(['null', '', '  '])('returns null for the body %j', async (body) => {

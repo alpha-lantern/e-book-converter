@@ -3,7 +3,8 @@
  * Supabase REST (phase-3 CONTRACTS section 3). Everything that depends on the
  * RPC's return shape lives here, so integration can adjust it in one place.
  *
- * Expected shape (null for unknown and unpublished slugs alike):
+ * Shape (supabase/migrations/20261219000000_publishing_and_covers.sql; null for
+ * unknown and unpublished slugs alike):
  *   { book_id, publication_id, slug, published_at, manifest, has_cover,
  *     asset_base: "published/<book_id>/<publication_id>/" }
  */
@@ -110,15 +111,15 @@ export async function fetchPublishedBook(slug: string, config: PublishedBookConf
   if (!base || !config.anonKey) throw new PublishedBookError('Supabase URL or anon key is not configured');
 
   const doFetch = config.fetch ?? fetch;
-  const res = await doFetch(`${base}/rest/v1/rpc/get_published_book`, {
-    method: 'POST',
+  // GET: the function is STABLE, so PostgREST accepts it as a read (docs/phase-3/BACKEND.md).
+  const url = `${base}/rest/v1/rpc/get_published_book?p_slug=${encodeURIComponent(slug)}`;
+  const res = await doFetch(url, {
+    method: 'GET',
     headers: {
       apikey: config.anonKey,
       Authorization: `Bearer ${config.anonKey}`,
-      'Content-Type': 'application/json',
       Accept: 'application/json',
     },
-    body: JSON.stringify({ p_slug: slug }),
   });
   if (!res.ok) throw new PublishedBookError(`get_published_book failed with HTTP ${res.status}`);
 

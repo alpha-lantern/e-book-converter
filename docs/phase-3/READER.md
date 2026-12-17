@@ -82,7 +82,7 @@ cd reader && npx wrangler login && npx wrangler deploy
 
 ## How it works
 
-- **Data** (`reader/src/server/publishedBook.ts`): `POST <SUPABASE_URL>/rest/v1/rpc/get_published_book` with `{ "p_slug": "<slug>" }` and the anon key. This module checks the result's shape:
+- **Data** (`reader/src/server/publishedBook.ts`): `GET <SUPABASE_URL>/rest/v1/rpc/get_published_book?p_slug=<slug>` with the anon key (the function is `STABLE`). This module checks the result's shape:
     - uuids;
     - the slug equals the requested one;
     - `asset_base` must be exactly `published/<book_id>/<publication_id>/`;
