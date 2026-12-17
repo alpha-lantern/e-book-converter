@@ -172,6 +172,27 @@ def write_assets(output: Path, assets: dict[str, bytes]) -> int:
     return len(targets)
 
 
+def write_cover_files(pdf_path: Path, output: Path) -> bool:
+    """Render the parsed cover (PDF page 1) next to the manifest at ``output``.
+
+    Never fails the conversion: a cover that cannot be rendered or written only
+    prints a warning, and the book is stored without a cover.
+    """
+    from .cover import render_cover, write_cover
+
+    files = render_cover(pdf_path)
+    if files is not None:
+        try:
+            write_cover(Path(output).resolve().parent, files)
+        except OSError as exc:
+            console.print(f"[yellow]Warning:[/yellow] cover not written ({type(exc).__name__}).")
+            return False
+        console.print("[green]Wrote the cover[/green] (cover.webp, cover-192.png, cover-512.png)")
+        return True
+    console.print("[yellow]Warning:[/yellow] cover not rendered; the book is stored without one.")
+    return False
+
+
 def _build_cli_enhancer(mode: str, model: Optional[str], pipeline: Optional[str]) -> Optional["Enhancer"]:
     """Resolve the ``--enhance`` options of ``parse`` into an Enhancer, or None (off).
 
@@ -227,6 +248,10 @@ def parse(
              "See docs/ai_enhancer.md."),
     enhance_model: Optional[str] = typer.Option(
         None, "--enhance-model", help="Model for --enhance anthropic (default: the enhancer's DEFAULT_MODEL)."),
+    cover: bool = typer.Option(
+        True, "--cover/--no-cover",
+        help="With --output: also write cover.webp, cover-192.png and cover-512.png (PDF page 1) "
+             "next to the manifest. A cover that cannot be rendered only warns."),
 ):
     """
     Parses a PDF file and generates a semantic Codex JSON manifest.
@@ -253,6 +278,8 @@ def parse(
         if assets:
             count = write_assets(output, assets)
             console.print(f"[green]Wrote {count} asset file(s)[/green] to {Path(output).parent / 'assets'}")
+        if cover:
+            write_cover_files(pdf_path, output)
     else:
         # Print to stdout
         console.print_json(data=json_data)

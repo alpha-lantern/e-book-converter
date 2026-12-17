@@ -136,7 +136,10 @@ jobs:
       - name: Run Parser
         if: steps.enhancer.outputs.enhance != 'true'
         # No secrets in this step: it processes an untrusted, user-supplied PDF.
-        # The v2 pipeline writes image assets to codex-out/assets/ next to the manifest.
+        # The v2 pipeline writes image assets to codex-out/assets/ next to the manifest, and the
+        # parsed cover (PDF page 1: cover.webp, cover-192.png, cover-512.png) into codex-out/.
+        # Rendering the cover happens here, in the step without secrets; a cover that cannot be
+        # rendered only warns.
         # CODEX_PIPELINE comes from a repository variable (trusted, admin-controlled) so
         # production can roll back to v1 without a commit; the engine rejects other values.
         env:
@@ -166,9 +169,11 @@ jobs:
           python3 -m codex_engine.main "$RUNNER_TEMP/input.pdf" --output "$RUNNER_TEMP/codex-out/manifest.json" --enhance gemini
 
       - name: Sync Manifest to Database
-        # Uploads referenced images to the private book_images/<owner_id>/<book_id>/p<N>/
-        # (owner read from the books row), then commits manifest version N through
-        # record_parse_version (current version, codex_manifests, status completed).
+        # Normalizes and checks the manifest (codex_engine/manifest_rules.py) before any upload;
+        # a book over 20 000 blocks / 5 MB is marked failed (too_large). Then uploads referenced
+        # images and the cover to the private book_images/<owner_id>/<book_id>/p<N>/ (owner read
+        # from the books row) and commits manifest version N through record_parse_version
+        # (current version, codex_manifests, status completed, p_has_cover).
         env:
           BOOK_ID: ${{ github.event.client_payload.book_id }}
           PYTHONPATH: ${{ github.workspace }}/engine
