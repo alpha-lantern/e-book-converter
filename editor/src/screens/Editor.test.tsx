@@ -81,6 +81,24 @@ describe('editor', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(/changed in another tab/);
   });
 
+  it('explains when an old version cannot be restored because it is invalid', async () => {
+    const user = userEvent.setup();
+    const backend = testBackend({ signedIn: true });
+    const { garden } = backend.debug.seedIds;
+    const cur = await backend.getManifest(garden);
+    const bad = backend.debug.addParseVersion(garden, {
+      ...cur.manifest,
+      blocks: [{ id: 'bad id', type: 'p', content: 'x', bbox: { x0: 0, y0: 0, x1: 0, y1: 0 } }],
+    });
+    const good = await backend.restoreVersion(garden, cur.version, (await backend.getManifest(garden)).revision);
+    await openGarden(backend);
+    await user.click(screen.getByRole('button', { name: new RegExp(`Version ${good.version}`) }));
+    await user.click(screen.getByRole('button', { name: `Restore version ${bad}` }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Restore' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(new RegExp(`Version ${bad} can’t be restored`));
+    expect(screen.getByRole('button', { name: new RegExp(`Version ${good.version}`) })).toBeInTheDocument();
+  });
+
   it('updates book details and SEO', async () => {
     const user = userEvent.setup();
     const backend = testBackend({ signedIn: true });

@@ -141,12 +141,17 @@ export function Editor() {
     } catch (err) {
       // The discarded canvas no longer saves; reopen the current version.
       if (discarded) void load();
-      const conflict = err instanceof BackendError && err.code === 'version_conflict';
+      const code = err instanceof BackendError ? err.code : null;
       setNotice({
         tone: 'error',
-        text: conflict
-          ? 'This book was changed in another tab or window. Reload the page to get the latest version, then try again.'
-          : 'The version could not be restored. Try again.',
+        text:
+          code === 'version_conflict'
+            ? 'This book was changed in another tab or window. Reload the page to get the latest version, then try again.'
+            : code === 'invalid_manifest'
+              ? `Version ${target.version} can’t be restored because it breaks a rule the editor needs${
+                  err instanceof BackendError && err.detail ? ` (${err.detail})` : ''
+                }. Keep editing the current version instead.`
+              : 'The version could not be restored. Try again.',
       });
     } finally {
       setRestoring(false);

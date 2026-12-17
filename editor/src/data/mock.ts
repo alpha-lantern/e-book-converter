@@ -109,6 +109,11 @@ export interface MockBackend extends CodexBackend {
     filesOf(bookId: string): string[];
     /** The next deleteBook cannot remove the book's files (Storage error). */
     failFileRemoval(): void;
+    /**
+     * Stores `manifest` as a new parse version without validation (it becomes
+     * current), as an older parser could have produced it. Returns its number.
+     */
+    addParseVersion(bookId: string, manifest: CodexManifest): number;
     /** Ids of the demo user's seeded books. */
     seedIds: { garden: string; bread: string; scanned: string; processing: string };
     /** Stops all timers. */
@@ -579,6 +584,9 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       if (cur.revision !== baseRevision) {
         throw new BackendError('version_conflict', 'This book was changed somewhere else.');
       }
+      // Same checks as saveManifest (restore_version re-validates since 20261218000000).
+      const problem = findManifestProblem(target.manifest);
+      if (problem) throw new BackendError('invalid_manifest', 'The version could not be restored.', problem);
       const v = addVersion(b, {
         source: 'revert',
         baseVersion: cur.version,
@@ -617,6 +625,18 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       },
       failNext(code) {
         pendingFailure = code;
+      },
+      addParseVersion(bookId, manifest) {
+        const b = books.get(bookId);
+        if (!b) throw new Error(`unknown book ${bookId}`);
+        const version = (versions.get(bookId) ?? []).reduce((m, v) => Math.max(m, v.version), 0) + 1;
+        return addVersion(b, {
+          source: 'parse',
+          baseVersion: null,
+          assetPrefix: `p${version}`,
+          manifest: clone(manifest),
+          createdBy: null,
+        }).version;
       },
       filesOf(bookId) {
         return [...(files.get(bookId) ?? [])].sort();
