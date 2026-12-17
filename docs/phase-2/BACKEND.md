@@ -129,6 +129,7 @@ NEXT_PUBLIC_SUPABASE_URL=… SUPABASE_SERVICE_ROLE_KEY=… python supabase/scrip
 - **Published books lose their images in the dynamic reader until Phase 3.**
     - `codex_manifests` now holds relative srcs, and the files live in the private `book_images` bucket.
     - Phase 3's publish step closes this gap before anything ships. Nothing is public yet.
+    - **Closed in Phase 3** (`20261219000000`): the public reads a frozen copy through `get_published_book`, and the live `codex_manifests` / `widgets` policies are gone. See [../phase-3/BACKEND.md](../phase-3/BACKEND.md).
 - **OCR progress is not reported live.** OCR runs inside the conversion step, and that step has no Supabase secrets by design. The "Converting" text mentions OCR instead.
 - **`published_books` runs with the view owner's rights** (`security_invoker = false`). This is on purpose, because anon has no SELECT on `books`. The Supabase linter flags it as a "security definer view".
 - **The backfill leaves some image srcs alone.** It rewrites only srcs that are this book's own public `book_assets` URLs.
