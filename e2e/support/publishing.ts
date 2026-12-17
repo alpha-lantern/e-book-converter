@@ -34,17 +34,6 @@ export async function bookAdmin(env: StackEnv, bookId: string): Promise<BookRowA
   return rows[0] ?? null;
 }
 
-/** Id of the newest book with this exact title (service role), or null. */
-export async function findBookIdByTitle(env: StackEnv, title: string): Promise<string | null> {
-  const res = await fetch(
-    `${env.url}/rest/v1/books?title=eq.${encodeURIComponent(title)}&select=id&order=created_at.desc&limit=1`,
-    { headers: adminHeaders(env) },
-  );
-  if (!res.ok) throw new Error(`finding the book failed: HTTP ${res.status}`);
-  const rows = (await res.json()) as { id: string }[];
-  return rows[0]?.id ?? null;
-}
-
 /** The current version's asset prefix and image srcs (service role). */
 export async function currentImagesAdmin(
   env: StackEnv,

@@ -13,10 +13,9 @@
  *   -> unpublish (404, public files gone) -> slug change allowed
  *   -> deleting a published book removes its public files.
  *
- * The steps share one book and run in file order (one worker). They are not a
- * serial group, so a failure does not hide the later checks: each step finds
- * the book by its per-run title (E2E_RUN_ID, set in playwright.config.ts).
- * Not run locally by the integration agent: CI's e2e job (workflow_dispatch)
+ * The steps share one book and one user (worker-scoped fixture), so they run
+ * as a serial group: after a failure the later steps do not run, and a retry
+ * repeats the whole flow from the upload. Not run locally by the integration agent: CI's e2e job (workflow_dispatch)
  * or `./dev e2e`.
  */
 import { readFile } from 'node:fs/promises';
@@ -27,7 +26,6 @@ import { signInApi, userHeaders, type StackEnv } from '../support/local-stack';
 import {
   bookAdmin,
   currentImagesAdmin,
-  findBookIdByTitle,
   listFilesAdmin,
   makePng,
   readerUrl,
@@ -38,18 +36,13 @@ const IMAGE_PDF = resolve(SAMPLE_PDF, '../h_image_caption.pdf');
 const FIRST_TEXT = 'Bedtime stories grew longer';
 const HIDE_TEXT = 'Borrowed tools have a way of disappearing';
 
-const RUN = process.env.E2E_RUN_ID ?? `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+const RUN = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 const TITLE = `publish-e2e-${RUN}`;
 const PUBLIC_IMAGE_PREFIX = '/storage/v1/object/public/published/';
 
 let bookId = '';
 
-// Every step after the upload needs the book; find it again after a worker restart.
-test.beforeEach(async ({ stack }, testInfo) => {
-  if (bookId || testInfo.title.startsWith('upload and convert')) return;
-  bookId = (await findBookIdByTitle(stack, TITLE)) ?? '';
-  test.skip(!bookId, 'the upload step did not create the book');
-});
+test.describe.configure({ mode: 'serial' });
 
 async function openBook(page: Page) {
   await page.goto(`/books/${bookId}`);
@@ -371,6 +364,28 @@ test.describe('publishing', () => {
           return { caches: out, indicator: visible };
         });
         console.log('offline diagnostics:', JSON.stringify(state, null, 1));
+        // Fetch and store the web manifest the way the worker does, inside the worker.
+        for (const worker of context.serviceWorkers()) {
+          const probe = await worker
+            .evaluate(async (url) => {
+              try {
+                const res = await fetch(url, { mode: 'same-origin', credentials: 'omit' });
+                const headers: string[] = [];
+                res.headers.forEach((v, k) => headers.push(`${k}: ${v}`));
+                let put = 'ok';
+                try {
+                  await (await caches.open('codex-probe')).put(url, res.clone());
+                } catch (e) {
+                  put = String(e);
+                }
+                return { status: res.status, type: res.type, redirected: res.redirected, url: res.url, headers, put };
+              } catch (e) {
+                return { error: String(e) };
+              }
+            }, `${readerUrl()}/b/${row.slug}/manifest.webmanifest`)
+            .catch((e) => ({ evaluateError: String(e) }));
+          console.log('worker manifest probe:', worker.url(), JSON.stringify(probe, null, 1));
+        }
         throw err;
       }
 
