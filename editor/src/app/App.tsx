@@ -1,4 +1,4 @@
-import { Link, Route, Routes } from 'react-router';
+import { Link, Route, Routes, type RouteObject } from 'react-router';
 import { Editor } from '../screens/Editor';
 import { ForgotPassword } from '../screens/ForgotPassword';
 import { Library } from '../screens/Library';
@@ -8,6 +8,14 @@ import { SignUp } from '../screens/SignUp';
 import { btn } from '../shared/ui';
 import { RequireAuth } from './RequireAuth';
 import { Shell } from './Shell';
+
+/**
+ * Data-router entry (createBrowserRouter in main.tsx, createMemoryRouter in
+ * tests): one catch-all route that renders the declarative <AppRoutes>. A data
+ * router is what makes useBlocker available, which the editor uses to hold
+ * browser back/forward until its pending save is done.
+ */
+export const appRouteObjects: RouteObject[] = [{ path: '*', element: <AppRoutes /> }];
 
 /** Routes. e2e/ relies on /books/:bookId. */
 export function AppRoutes() {

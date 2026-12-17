@@ -244,6 +244,64 @@ describe('editor', () => {
       expect(await screen.findByRole('heading', { name: /sign in/i }, { timeout: 10_000 })).toBeInTheDocument();
     });
 
+    /** Library, then the book: browser back returns to the library. */
+    async function openGardenFromLibrary(backend: ReturnType<typeof testBackend>) {
+      const utils = renderApp(['/', `/books/${backend.debug.seedIds.garden}`], backend);
+      await screen.findByRole('button', { name: /^Version \d/ });
+      return utils;
+    }
+
+    it('browser back with nothing unsaved leaves at once', async () => {
+      const backend = testBackend({ signedIn: true });
+      const { router } = await openGardenFromLibrary(backend);
+      await act(() => router.navigate(-1));
+      expect(await screen.findByRole('heading', { name: 'Your books' })).toBeInTheDocument();
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    it('browser back waits for the pending save, then leaves', async () => {
+      const user = userEvent.setup();
+      const backend = testBackend({ signedIn: true });
+      const bookId = backend.debug.seedIds.garden;
+      const { router } = await openGardenFromLibrary(backend);
+      // Where the app was when each save finished: still on the book.
+      const pathAtSave: string[] = [];
+      const save = backend.saveManifest.bind(backend);
+      backend.saveManifest = async (...args) => {
+        const r = await save(...args);
+        pathAtSave.push(router.state.location.pathname);
+        return r;
+      };
+      await typeInBook(user, ' Before back.');
+      await act(() => router.navigate(-1));
+      expect(await screen.findByRole('heading', { name: 'Your books' }, { timeout: 10_000 })).toBeInTheDocument();
+      expect(router.state.location.pathname).toBe('/');
+      const block = (await backend.getManifest(bookId)).manifest.blocks?.find((b) => b.id === 'g-ch1-p1');
+      expect(block?.content).toMatch(/Before back\.$/);
+      expect(pathAtSave).toEqual([`/books/${bookId}`]);
+    });
+
+    it('browser back asks when changes cannot be saved: Cancel stays, Discard leaves', async () => {
+      const user = userEvent.setup();
+      const backend = testBackend({ signedIn: true });
+      const bookId = backend.debug.seedIds.garden;
+      const { router } = await openGardenFromLibrary(backend);
+      await typeInBook(user, ' Mine.');
+      backend.debug.touchRevision(bookId); // another tab saved: this save will conflict
+      await act(() => router.navigate(-1));
+      let prompt = await screen.findByRole('dialog', { name: 'Your latest changes are not saved' }, { timeout: 10_000 });
+      await user.click(within(prompt).getByRole('button', { name: 'Cancel' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      expect(router.state.location.pathname).toBe(`/books/${bookId}`);
+      expect(p1().textContent).toMatch(/Mine\.$/);
+
+      await act(() => router.navigate(-1));
+      prompt = await screen.findByRole('dialog', { name: 'Your latest changes are not saved' }, { timeout: 10_000 });
+      await user.click(within(prompt).getByRole('button', { name: 'Discard them and leave' }));
+      expect(await screen.findByRole('heading', { name: 'Your books' }, { timeout: 10_000 })).toBeInTheDocument();
+      expect(router.state.location.pathname).toBe('/');
+    });
+
     it('warns before the page unloads while changes are unsaved', async () => {
       const user = userEvent.setup();
       await openGarden();

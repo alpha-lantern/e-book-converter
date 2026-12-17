@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router';
+import { Link, useBlocker, useNavigate, useParams } from 'react-router';
 import type { CodexManifest } from '@codex/ui/types';
 import { useBackend } from '../app/BackendContext';
 import { useLeaveCheck } from '../app/LeaveGuard';
@@ -109,6 +109,30 @@ export function Editor() {
   );
 
   useLeaveCheck(() => ensureSaved('leave'));
+
+  // Any other navigation away from this book (browser back/forward, a redirect)
+  // waits for the pending save; if it cannot be saved, the user chooses to stay
+  // or discard. The in-app links already settled through useLeaveCheck, so they
+  // pass straight through (nothing is unsaved by then).
+  const blocker = useBlocker(
+    ({ currentLocation, nextLocation }) =>
+      currentLocation.pathname !== nextLocation.pathname && !!canvas.current?.hasUnsavedChanges(),
+  );
+  const blockerRef = useRef(blocker);
+  blockerRef.current = blocker;
+  useEffect(() => {
+    if (blocker.state !== 'blocked') return;
+    let active = true;
+    void ensureSaved('leave').then((ok) => {
+      const b = blockerRef.current;
+      if (!active || b.state !== 'blocked') return;
+      if (ok) b.proceed();
+      else b.reset();
+    });
+    return () => {
+      active = false;
+    };
+  }, [blocker.state, ensureSaved]);
 
   async function backToLibrary(e: React.MouseEvent<HTMLAnchorElement>) {
     if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;

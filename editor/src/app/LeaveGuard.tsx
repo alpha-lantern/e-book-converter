@@ -16,11 +16,12 @@ interface LeaveGuardValue {
 const Ctx = createContext<LeaveGuardValue | null>(null);
 
 /**
- * In-app navigation guard. The app uses a declarative <BrowserRouter>, where
- * react-router's useBlocker is not available, so links outside the editor
- * (header, sign-out) ask through this context before they navigate. Browser
- * back/forward and closing the tab are covered by the canvas's unmount flush
- * and its beforeunload warning instead.
+ * In-app leave guard. Links outside the editor (header) and sign-out ask
+ * through this context before they act, so the user sees the editor's prompt
+ * before anything changes (sign-out is not a navigation, so a router blocker
+ * could not hold it). Browser back/forward and redirects are held by the
+ * editor's useBlocker (the app runs in a data router), and closing the tab by
+ * the canvas's beforeunload warning.
  */
 export function LeaveGuardProvider({ children }: { children: ReactNode }) {
   const check = useRef<LeaveCheck | null>(null);
