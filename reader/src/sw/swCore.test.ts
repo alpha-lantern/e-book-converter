@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  absoluteUrl,
   cacheNameFor,
   completeMarkerUrl,
   extractAssetUrls,
@@ -88,5 +89,19 @@ describe('extractAssetUrls', () => {
       'https://read.example/_astro/astro.e5.js?x=1&y=2',
       'https://read.example/favicon.svg',
     ]);
+  });
+});
+
+describe('absoluteUrl', () => {
+  it('resolves the root-relative files of the worker config against the scope', () => {
+    expect(absoluteUrl('/b/calm/manifest.webmanifest', ctx.scopeUrl)).toBe('https://read.example/b/calm/manifest.webmanifest');
+    expect(absoluteUrl('/favicon.svg', ctx.scopeUrl)).toBe('https://read.example/favicon.svg');
+  });
+  it('keeps absolute URLs, including other origins', () => {
+    const img = `${ctx.imageBaseUrl}assets/x.webp`;
+    expect(absoluteUrl(img, ctx.scopeUrl)).toBe(img);
+  });
+  it('returns null for values that are not URLs', () => {
+    expect(absoluteUrl('http://[bad', ctx.scopeUrl)).toBeNull();
   });
 });

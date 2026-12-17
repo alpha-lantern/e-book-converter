@@ -6,7 +6,7 @@
 // Not imported anywhere as a module.
 
 /* global CODEX_SW_CONFIG, cacheNameFor, isCodexCache, completeMarkerUrl, staleCacheNames,
-   isNewerPublication, requestKind, extractAssetUrls */
+   isNewerPublication, requestKind, extractAssetUrls, absoluteUrl */
 
 const CFG = CODEX_SW_CONFIG;
 const ORIGIN = self.location.origin;
@@ -15,7 +15,11 @@ const CACHE = cacheNameFor(CFG.publicationId);
 const COMPLETE = completeMarkerUrl(SCOPE_URL);
 const CTX = { origin: ORIGIN, scopeUrl: SCOPE_URL, imageBaseUrl: CFG.imageBaseUrl };
 
-async function cacheUrl(cache, url) {
+async function cacheUrl(cache, input) {
+  // CFG.extra is root-relative: resolve it, or `new URL(url)` throws and the
+  // offline copy is never marked complete.
+  const url = absoluteUrl(input, SCOPE_URL);
+  if (!url) throw new Error('not a URL: ' + input);
   const crossOrigin = new URL(url).origin !== ORIGIN;
   try {
     const res = await fetch(url, { mode: crossOrigin ? 'cors' : 'same-origin', credentials: 'omit' });
@@ -136,7 +140,7 @@ self.addEventListener('message', (event) => {
       for (const url of urls) if (!(await cache.match(url))) missing.push(url);
       await cacheAll(cache, missing);
       // Retry the publication's own files too, and mark the copy complete once all are in.
-      const required = [...CFG.extra, ...CFG.images];
+      const required = [...CFG.extra, ...CFG.images].map((u) => absoluteUrl(u, SCOPE_URL)).filter(Boolean);
       const absent = [];
       for (const url of required) if (!(await cache.match(url))) absent.push(url);
       if (absent.length === 0 || (await cacheAll(cache, absent))) {
