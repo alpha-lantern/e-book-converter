@@ -1,0 +1,25 @@
+---
+// "Available offline" indicator and help line of a published book (CONTRACTS section 7).
+// Hidden until the script below knows the browser can keep an offline copy.
+interface Props {
+  scope: string;
+  publicationId: string;
+}
+const { scope, publicationId } = Astro.props;
+---
+
+<footer class="max-w-3xl mx-auto px-6 pb-12 text-sm text-text-muted">
+  <p id="codex-offline" data-sw={`${scope}sw.js`} data-scope={scope} data-publication={publicationId} hidden>
+    <span data-state="saving">Saving this book for offline reading…</span>
+    <span data-state="ready" hidden>Available offline</span>
+    <span data-state="failed" hidden>Offline copy not available yet.</span>
+  </p>
+  <p id="codex-offline-help" hidden>
+    Some browsers (Safari in particular) may delete offline books that have not been opened for a few weeks.
+  </p>
+</footer>
+
+<script>
+  import { startOfflineBook } from './offline';
+  startOfflineBook();
+</script>

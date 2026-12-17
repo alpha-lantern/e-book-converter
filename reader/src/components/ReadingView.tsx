@@ -1,6 +1,6 @@
 import React, { useMemo, useEffect } from 'react';
 import { useStore } from '@nanostores/react';
-import { CodexBlocks, assetBaseResolver, splitIntoSections } from '@codex/ui';
+import { CodexBlocks, assetBaseResolver, relativeAssetResolver, splitIntoSections } from '@codex/ui';
 import { $currentPage } from '../stores/codexStore';
 import type { CodexBlock, CodexChapter } from '../types/codex';
 
@@ -13,6 +13,8 @@ interface ReadingViewProps {
    * URLs are already absolute (e.g. manifests stored by the parser pipeline).
    */
   assetBaseUrl?: string;
+  /** Published books: only manifest-relative srcs, always under `assetBaseUrl` (see relativeAssetResolver). */
+  relativeAssetsOnly?: boolean;
 }
 
 /**
@@ -21,12 +23,15 @@ interface ReadingViewProps {
  * This prevents headers from being separated from their content across PDF pages.
  * Block rendering itself lives in @codex/ui (shared with the editor).
  */
-export const ReadingView: React.FC<ReadingViewProps> = ({ blocks, chapters, assetBaseUrl }) => {
+export const ReadingView: React.FC<ReadingViewProps> = ({ blocks, chapters, assetBaseUrl, relativeAssetsOnly }) => {
   const currentPage = useStore($currentPage);
 
   // 1. Group blocks into logical sections based on the Table of Contents
   const sections = useMemo(() => splitIntoSections(blocks, chapters), [blocks, chapters]);
-  const resolveImageSrc = useMemo(() => assetBaseResolver(assetBaseUrl), [assetBaseUrl]);
+  const resolveImageSrc = useMemo(
+    () => (relativeAssetsOnly ? relativeAssetResolver(assetBaseUrl ?? '') : assetBaseResolver(assetBaseUrl)),
+    [assetBaseUrl, relativeAssetsOnly],
+  );
 
   // Ensure we don't overflow
   const activeIndex = Math.max(0, Math.min(currentPage - 1, sections.length - 1));

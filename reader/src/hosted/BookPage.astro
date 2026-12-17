@@ -1,0 +1,82 @@
+---
+// /b/<slug>/: a published book, rendered on request (hosted target only; injected
+// by astro.config.mjs). Data: get_published_book through src/server/publishedBook.ts.
+import Layout from '../layouts/Layout.astro';
+import DynamicReader from '../components/DynamicReader';
+import OfflineStatus from './OfflineStatus.astro';
+import { buildBookHead } from '../server/bookHead';
+import {
+  ERROR_CACHE_CONTROL,
+  PUBLICATION_HEADER,
+  PUBLIC_CACHE_CONTROL,
+  lookupPublishedBook,
+} from '../server/bookRequest';
+import { isValidSlug } from '../server/publishedBook';
+import { bookScope } from '../server/webManifest';
+
+const { slug } = Astro.params;
+
+// The service worker's scope is /b/<slug>/, so the page lives at the trailing-slash URL.
+if (isValidSlug(slug) && !Astro.url.pathname.endsWith('/')) {
+  return Astro.redirect(bookScope(slug), 301);
+}
+
+const result = await lookupPublishedBook(slug);
+
+let head = null;
+if (result.kind === 'ok') {
+  const scope = bookScope(result.book.slug);
+  head = buildBookHead({
+    meta: result.book.manifest.meta,
+    pageUrl: new URL(scope, Astro.url).href,
+    coverUrl: result.cover?.webp,
+    manifestUrl: `${scope}manifest.webmanifest`,
+  });
+  Astro.response.headers.set('Cache-Control', PUBLIC_CACHE_CONTROL);
+  Astro.response.headers.set(PUBLICATION_HEADER, result.book.publicationId);
+} else if (result.kind === 'not-found') {
+  // Same answer for unknown and unpublished slugs.
+  Astro.response.status = 404;
+  Astro.response.headers.set('Cache-Control', PUBLIC_CACHE_CONTROL);
+} else {
+  Astro.response.status = 503;
+  Astro.response.headers.set('Cache-Control', ERROR_CACHE_CONTROL);
+}
+---
+
+{
+  result.kind === 'ok' && head ? (
+    <Layout
+      title={head.title}
+      description={head.description}
+      keywords={head.keywords}
+      canonical={head.canonical}
+      og={head.og}
+      manifest={head.manifest}
+    >
+      <DynamicReader
+        client:load
+        initialManifest={result.book.manifest}
+        assetBaseUrl={result.assetBaseUrl}
+        relativeAssetsOnly
+        showTitlePage
+        coverUrl={result.cover?.webp}
+      />
+      <OfflineStatus scope={bookScope(result.book.slug)} publicationId={result.book.publicationId} />
+    </Layout>
+  ) : result.kind === 'not-found' ? (
+    <Layout title="Book not found">
+      <main class="max-w-xl mx-auto my-24 px-6 text-center">
+        <h1 class="text-2xl font-bold mb-4">Book not found</h1>
+        <p class="text-text-muted">This book does not exist or is no longer published.</p>
+      </main>
+    </Layout>
+  ) : (
+    <Layout title="Book unavailable">
+      <main class="max-w-xl mx-auto my-24 px-6 text-center">
+        <h1 class="text-2xl font-bold mb-4">This book can't be shown right now</h1>
+        <p class="text-text-muted">Please try again in a few minutes.</p>
+      </main>
+    </Layout>
+  )
+}

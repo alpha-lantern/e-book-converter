@@ -8,12 +8,14 @@
   "scripts": {
     "dev": "astro dev",
     "build": "astro build",
+    "build:hosted": "CODEX_READER_TARGET=cloudflare astro build",
     "preview": "astro preview",
     "astro": "astro",
     "check": "astro check",
     "test": "vitest run"
   },
   "dependencies": {
+    "@astrojs/cloudflare": "^13.7.0",
     "@astrojs/react": "^5.0.2",
     "@codex/ui": "*",
     "@nanostores/react": "^1.1.0",
