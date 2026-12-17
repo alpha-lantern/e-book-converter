@@ -121,7 +121,7 @@ Dashboard → Authentication → URL Configuration:
 
 ## 6. Editor hosting (Cloudflare Pages or similar static host)
 
-Build: `npm ci && npm run -w editor build`, output `editor/dist`. Node 22.
+Build: `npm ci && npm run -w editor build`, output `editor/dist`. Node 22 (22.23.4 or later).
 
 | Variable (build time, all public) | Value |
 | --- | --- |
@@ -148,7 +148,7 @@ The hosted reader is a Worker with static assets (`reader/wrangler.jsonc`, name 
 2. Root directory `reader`. Build command `cd .. && npm ci && npm run -w reader build:hosted`. Deploy
    command `npx wrangler deploy`.
 3. Build variables: `PUBLIC_SUPABASE_URL` = project URL, `PUBLIC_SUPABASE_ANON_KEY` = anon key,
-   `NODE_VERSION=22`. **Do not set `PUBLIC_NOINDEX`**: unset means noindex stays on (CONTRACTS decision 4).
+   `NODE_VERSION=22` (Astro 7 needs Node 22.23.4 or later; `22` gives the latest 22.x). **Do not set `PUBLIC_NOINDEX`**: unset means noindex stays on (CONTRACTS decision 4).
 4. Production branch: the branch you deploy from.
 
 **B. From your machine**

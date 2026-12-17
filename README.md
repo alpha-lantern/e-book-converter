@@ -73,7 +73,7 @@ Components:
 | Path | What it is |
 | :--- | :--- |
 | `engine/` | Python parser (`codex_engine`): the staged v2 pipeline, the legacy v1 parser, Pydantic manifest models, Typer CLI, and the gold/holdout scoring sets. |
-| `reader/` | Astro 6 + React reader and PWA shell. See [`reader/README.md`](reader/README.md). |
+| `reader/` | Astro 7 + React reader and PWA shell. See [`reader/README.md`](reader/README.md). |
 | `editor/` | React + Vite web app for signing in, uploading PDFs and editing books. See [`docs/phase-2/DEVELOPING.md`](docs/phase-2/DEVELOPING.md). |
 | `packages/codex-ui/` | Shared React block renderers and the generated manifest types, used by the reader and the editor. |
 | `supabase/` | Database migrations, storage policies, and the `trigger-parser` Edge Function. |
@@ -83,7 +83,7 @@ Components:
 
 ## Quickstart
 
-Prerequisites: Python 3.12+ and Node.js 22.12+. Supabase is only needed for the hosted upload/preview flow; parsing, reading and exporting work locally without it.
+Prerequisites: Python 3.12+ and Node.js 22.23.4+ (Astro 7's minimum). Supabase is only needed for the hosted upload/preview flow; parsing, reading and exporting work locally without it.
 
 Everything goes through the `./dev` CLI at the repo root. It creates a `venv/` and installs `engine/requirements.txt` on first use.
 
@@ -134,7 +134,7 @@ PYTHONPATH=engine python -m pytest engine/tests -q
 
 Notes:
 
-- JavaScript packages (`reader`, `packages/codex-ui`, `editor`) are npm workspaces: run `npm install` once at the repo root (single root `package-lock.json`). Astro 6 vs `@vite-pwa/astro`'s peer range is handled by the root `overrides`.
+- JavaScript packages (`reader`, `packages/codex-ui`, `editor`) are npm workspaces: run `npm install` once at the repo root (single root `package-lock.json`). The root `overrides` keep one Vite 8 across all workspaces and pin `@astrojs/astro2tsx` (used by `astro check`).
 - Export limitation: the export currently builds the reader with the manifest baked in at build time (`reader/src/fixtures/local_manifest.json` if present, which `./dev reader` refreshes from `./manifest.json`; otherwise the synthetic `mock_manifest.json`). The `data/book.json` file the export step adds to the zip is not read by the reader yet, so run `./dev reader` (or copy your manifest to `reader/src/fixtures/local_manifest.json`) before exporting.
 
 ## Private and client documents

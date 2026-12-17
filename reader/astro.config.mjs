@@ -3,7 +3,7 @@ import { defineConfig } from 'astro/config';
 import react from '@astrojs/react';
 import cloudflare from '@astrojs/cloudflare';
 import tailwindcss from '@tailwindcss/vite';
-import AstroPwa from '@vite-pwa/astro';
+import { AstroPWAIntegration as AstroPwa } from '@vite-pwa/astro';
 import { readFile, writeFile } from 'node:fs/promises';
 import { loadEnv } from 'vite';
 
@@ -103,6 +103,8 @@ const hostedRoutes = {
 const staticPwa = AstroPwa({
   registerType: 'autoUpdate',
   injectRegister: false, // Registered in Layout.astro (static build only)
+  // globPatterns below already precaches the icons; including them again duplicates entries.
+  includeManifestIcons: false,
   manifest: {
     name: 'Project Codex Reader',
     short_name: 'Codex',
@@ -116,7 +118,7 @@ const staticPwa = AstroPwa({
       { src: 'favicon.svg', sizes: 'any', type: 'image/svg+xml' },
     ],
   },
-  workbox: {
+  generateSW: {
     globPatterns: ['**/*.{html,js,css,svg,png,ico}'],
     runtimeCaching: [
       {

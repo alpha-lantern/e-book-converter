@@ -2,7 +2,7 @@
 
 The reader renders a Codex Manifest (the JSON produced by the Python parser in `../engine`) as a reflowable, SEO-friendly web book that can be installed as an offline PWA.
 
-Stack: Astro 6 with React islands, Tailwind CSS 4, nanostores for shared state. Two build targets: the static single-book site (`npm run build`, `@vite-pwa/astro` for the service worker) and the hosted reader for published books on Cloudflare (`npm run build:hosted`, `/b/<slug>`, see [`docs/phase-3/READER.md`](../docs/phase-3/READER.md)).
+Stack: Astro 7 with React islands, Tailwind CSS 4, nanostores for shared state. Two build targets: the static single-book site (`npm run build`, `@vite-pwa/astro` for the service worker) and the hosted reader for published books on Cloudflare (`npm run build:hosted`, `/b/<slug>`, see [`docs/phase-3/READER.md`](../docs/phase-3/READER.md)).
 
 ## Running locally
 
@@ -14,7 +14,7 @@ From the repo root, the easiest path is:
 ```
 
 Or directly: the reader is an npm workspace, so install once from the repo root
-(one root `package-lock.json`; the root `overrides` cover Astro 6 vs `@vite-pwa/astro`'s peer range):
+(one root `package-lock.json`; the root `overrides` keep a single Vite 8 across the workspaces):
 
 ```bash
 npm install                      # from the repo root
