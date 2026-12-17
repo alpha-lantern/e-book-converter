@@ -186,8 +186,13 @@ def test_collect_assets_enforces_count_cap(tmp_path, monkeypatch):
 class FakeSupabase:
     """httpx.MockTransport handler emulating the PostgREST/Storage calls of a parse sync."""
 
-    def __init__(self, owner=OWNER, latest_version=None, conflicts=0, upload_status=200):
+    def __init__(self, owner=OWNER, latest_version=None, conflicts=0, upload_status=200,
+                 book_exists=True, deleted_on_commit=False, remove_status=200):
         self.owner = owner
+        self.book_exists = book_exists
+        self.deleted_on_commit = deleted_on_commit
+        self.remove_status = remove_status
+        self.removed = []
         self.latest_version = latest_version
         self.conflicts = conflicts
         self.upload_status = upload_status
@@ -202,12 +207,16 @@ class FakeSupabase:
         path = request.url.path
         if request.method == "GET" and path == "/rest/v1/books":
             assert dict(request.url.params) == {"id": f"eq.{BOOK}", "select": "owner_id"}
-            return httpx.Response(200, json=[{"owner_id": self.owner}])
+            return httpx.Response(200, json=[{"owner_id": self.owner}] if self.book_exists else [])
         if request.method == "GET" and path == "/rest/v1/manifest_versions":
             assert dict(request.url.params) == {"book_id": f"eq.{BOOK}", "select": "version",
                                                 "order": "version.desc", "limit": "1"}
             rows = [] if self.latest_version is None else [{"version": self.latest_version}]
             return httpx.Response(200, json=rows)
+        if request.method == "DELETE" and path == "/storage/v1/object/book_images":
+            body = json.loads(request.content)
+            self.removed.extend(body["prefixes"])
+            return httpx.Response(self.remove_status, json=[])
         if path.startswith("/storage/"):
             assert request.headers["content-type"] == "image/webp"
             assert request.content == WEBP
@@ -216,6 +225,8 @@ class FakeSupabase:
         if request.method == "POST" and path == "/rest/v1/rpc/record_parse_version":
             body = json.loads(request.content)
             self.commits.append(body)
+            if self.deleted_on_commit and not self.conflicts:
+                return httpx.Response(400, json={"code": "P0001", "message": "not_found"})
             if self.conflicts:
                 self.conflicts -= 1
                 self.latest_version = body["p_version"]  # someone else took it
@@ -223,7 +234,8 @@ class FakeSupabase:
             return httpx.Response(200, json=[{"version": body["p_version"], "revision": 7}])
         if request.method == "PATCH" and path == "/rest/v1/books":
             self.patches.append((dict(request.url.params), json.loads(request.content)))
-            return httpx.Response(200, json=[{"id": BOOK}])
+            gone = not self.book_exists or (self.deleted_on_commit and self.commits)
+            return httpx.Response(200, json=[] if gone else [{"id": BOOK}])
         pytest.fail(f"unexpected {request.method} {path}")
 
 
@@ -317,6 +329,58 @@ def test_sync_upload_failure_is_generic_and_stores_nothing(tmp_path, monkeypatch
     out = capsys.readouterr().out
     assert "HTTP 400" in out
     assert KEY not in out and OWNER not in out and "a.webp" not in out
+
+
+def test_sync_book_deleted_before_upload_uploads_nothing(tmp_path, monkeypatch, supabase_env, capsys):
+    fake = FakeSupabase(book_exists=False)
+    _patch_client(monkeypatch, fake)
+    m = _manifest([_block("image", src="assets/a.webp")])
+    assert sync_manifest.main(["x", BOOK, _write(tmp_path, m, {"a.webp": WEBP})]) == 0
+    assert not fake.uploads and not fake.commits and not fake.removed
+    assert "deleted during the parse" in capsys.readouterr().out
+
+
+def test_sync_book_deleted_during_commit_removes_its_uploads(tmp_path, monkeypatch, supabase_env):
+    # The first commit conflicts (p2 uploaded), the retry finds the book gone (p3 uploaded).
+    fake = FakeSupabase(latest_version=1, conflicts=1, deleted_on_commit=True)
+    _patch_client(monkeypatch, fake)
+    m = _manifest([_block("image", src="assets/a.webp"), _block("image", src="assets/b.webp")])
+    out = sync_manifest.sync_manifest(BOOK, _write(tmp_path, m, {"a.webp": WEBP, "b.webp": WEBP}))
+    assert out == "book_deleted"
+    assert len(fake.uploads) == 4
+    assert sorted(fake.removed) == sorted(
+        f"{OWNER}/{BOOK}/{p}/{n}" for p in ("p2", "p3") for n in ("a.webp", "b.webp"))
+    assert not any(body.get("status") == "failed" for _, body in fake.patches)
+
+
+def test_sync_book_deleted_without_images_removes_nothing(tmp_path, monkeypatch, supabase_env):
+    fake = FakeSupabase(deleted_on_commit=True)
+    _patch_client(monkeypatch, fake)
+    assert sync_manifest.sync_manifest(BOOK, _write(tmp_path, _manifest([_block("p", "x")]))) == "book_deleted"
+    assert ("DELETE", "/storage/v1/object/book_images") not in fake.seen
+
+
+def test_sync_book_deleted_and_cleanup_fails_exits_nonzero(tmp_path, monkeypatch, supabase_env, capsys):
+    fake = FakeSupabase(deleted_on_commit=True, remove_status=500)
+    _patch_client(monkeypatch, fake)
+    m = _manifest([_block("image", src="assets/a.webp")])
+    assert sync_manifest.main(["x", BOOK, _write(tmp_path, m, {"a.webp": WEBP})]) == 1
+    out = capsys.readouterr().out
+    assert "could not remove the uploaded images" in out
+    assert KEY not in out and OWNER not in out
+
+
+def test_remove_objects_batches_by_1000(monkeypatch):
+    calls = []
+
+    def handler(request):
+        calls.append(len(json.loads(request.content)["prefixes"]))
+        return httpx.Response(200, json=[])
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        sync_manifest.remove_objects(client, BASE, KEY, [f"x/{i}" for i in range(2001)])
+        sync_manifest.remove_objects(client, BASE, KEY, [])
+    assert calls == [1000, 1000, 1]
 
 
 def test_record_parse_version_other_400_is_an_http_error(monkeypatch):

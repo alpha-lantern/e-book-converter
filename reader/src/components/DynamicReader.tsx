@@ -49,7 +49,7 @@ export const DynamicReader: React.FC<DynamicReaderProps> = ({
 
     if (!bookId) {
       if (!initialManifest) {
-        setError('No book ID specified. Please access this preview from the Admin Dashboard.');
+        setError('No book ID specified. Add ?book_id=<id> to the address.');
       }
       return;
     }
@@ -116,8 +116,8 @@ export const DynamicReader: React.FC<DynamicReaderProps> = ({
         <div className="bg-gray-50 dark:bg-gray-800 p-4 rounded-lg text-sm text-gray-700 dark:text-gray-300 mb-4">
           <p className="font-semibold mb-1">Troubleshooting Tips:</p>
           <ul className="list-disc list-inside space-y-1 text-xs">
-            <li>Ensure the PDF conversion has finished (status is <code>completed</code> in Admin).</li>
-            <li>Verify you opened this link from the Flutter Admin <strong>Preview in Reader</strong> button.</li>
+            <li>Ensure the PDF conversion has finished (the book shows as ready in the editor).</li>
+            <li>Check that the <code>book_id</code> in the address is the book's id.</li>
           </ul>
         </div>
         )}
@@ -134,7 +134,7 @@ export const DynamicReader: React.FC<DynamicReaderProps> = ({
       {isDynamicPreview && (
         <div className="bg-blue-600 text-white text-xs py-1.5 px-4 text-center font-medium flex items-center justify-center gap-2">
           <BookOpen className="w-4 h-4" />
-          <span>Author Preview Mode (Private) — Standalone PWA can be exported from Admin Dashboard</span>
+          <span>Author Preview Mode (Private)</span>
         </div>
       )}
 

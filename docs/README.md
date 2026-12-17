@@ -10,6 +10,7 @@ Technical documentation for **Project Codex**, the PDF-to-web-book conversion en
 
 ### Workflow Guides
 - **[Python Engine Setup](./python_engine_setup.md)**: Setting up the Python parser environment, running tests and linting.
+- **[Developing the editor](./phase-2/DEVELOPING.md)**: Local Supabase stack, parse worker, the React editor (`editor/`) and end-to-end tests. The backend it uses is described in [`phase-2/BACKEND.md`](./phase-2/BACKEND.md) and [`phase-2/CONTRACTS.md`](./phase-2/CONTRACTS.md).
 
 ## Archive
 Early planning documents, session notes and the old testing guide live in [`archive/`](./archive/README.md). They are historical and may not match the current code.

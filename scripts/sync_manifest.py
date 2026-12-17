@@ -17,6 +17,12 @@ it current, refreshes codex_manifests and marks the book completed. If another
 writer took version N meanwhile (version_conflict), the images are uploaded
 again under the next number and the commit is retried.
 
+Book deleted during the parse: if the books row is gone before the upload,
+nothing is uploaded; if record_parse_version reports not_found, the images this
+run uploaded are removed again. Either way the script prints a notice and exits
+0 (there is nothing left to save). If that removal fails it exits 1, and
+supabase/scripts/sweep_orphaned_images.py can clean up later.
+
 Progress: --stage writes a fixed, user-facing books.status_detail text (only
 while the book is still processing). It is best effort and never fails the run.
 
@@ -103,6 +109,10 @@ class SyncError(RuntimeError):
 
 class VersionConflict(SyncError):
     """record_parse_version: the version number was taken meanwhile."""
+
+
+class BookGone(SyncError):
+    """The book was deleted while it was being parsed."""
 
 
 def load_and_validate_manifest(manifest_path: str) -> dict[str, Any]:
@@ -211,6 +221,8 @@ def fetch_owner_id(client: httpx.Client, base_url: str, key: str, book_id: str) 
     )
     response.raise_for_status()
     rows = response.json()
+    if rows == []:
+        raise BookGone("book row not found")
     if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
         raise SyncError("book row not found")
     try:
@@ -221,9 +233,11 @@ def fetch_owner_id(client: httpx.Client, base_url: str, key: str, book_id: str) 
 
 def upload_assets(
     client: httpx.Client, base_url: str, key: str, owner_id: str, book_id: str,
-    asset_prefix: str, assets: dict[str, bytes],
+    asset_prefix: str, assets: dict[str, bytes], uploaded: list[str] | None = None,
 ) -> None:
-    """Upload to book_images/<owner>/<book>/<asset_prefix>/<name> (private bucket)."""
+    """Upload to book_images/<owner>/<book>/<asset_prefix>/<name> (private bucket).
+
+    Each object path is appended to ``uploaded`` once its upload succeeded."""
     for name, data in assets.items():
         path = image_object_path(owner_id, book_id, asset_prefix, name)
         response = client.post(
@@ -237,6 +251,24 @@ def upload_assets(
                 "x-upsert": "true",
             },
             content=data,
+        )
+        response.raise_for_status()
+        if uploaded is not None and path not in uploaded:
+            uploaded.append(path)
+
+
+# Storage API: DELETE /object/<bucket> takes at most 1 000 paths per call.
+REMOVE_BATCH = 1000
+
+
+def remove_objects(client: httpx.Client, base_url: str, key: str, paths: list[str]) -> None:
+    """Delete these book_images objects (service role). Raises on any HTTP error."""
+    for start in range(0, len(paths), REMOVE_BATCH):
+        response = client.request(
+            "DELETE",
+            f"{base_url}/storage/v1/object/{IMAGES_BUCKET}",
+            headers=_headers(key, "return=minimal"),
+            json={"prefixes": paths[start:start + REMOVE_BATCH]},
         )
         response.raise_for_status()
 
@@ -282,6 +314,8 @@ def record_parse_version(
             message = None
         if message == "version_conflict":
             raise VersionConflict("manifest version was taken")
+        if message == "not_found":
+            raise BookGone("book was deleted during the parse")
     response.raise_for_status()
 
 
@@ -310,7 +344,9 @@ def _patch_status(
 
 
 def sync_manifest(book_id: str, manifest_path: str) -> str:
-    """Store the manifest (and its assets). Returns "completed" or "rejected_scanned"."""
+    """Store the manifest (and its assets).
+
+    Returns "completed", "rejected_scanned" or "book_deleted"."""
     from download_pdf import PipelineError, validate_supabase_url
 
     book_id = validate_book_id(book_id)
@@ -339,17 +375,27 @@ def sync_manifest(book_id: str, manifest_path: str) -> str:
             # 2. Upload images under p<N>, then commit version N atomically.
             assets_dir = os.path.join(os.path.dirname(os.path.abspath(manifest_path)), "assets")
             assets = collect_assets(manifest_data, assets_dir)
-            owner_id = fetch_owner_id(client, base_url, key, book_id) if assets else None
-            for _attempt in range(MAX_VERSION_ATTEMPTS):
-                version = next_version(client, base_url, key, book_id)
-                prefix = asset_prefix_for_version(version)
-                if assets and owner_id:
-                    upload_assets(client, base_url, key, owner_id, book_id, prefix, assets)
+            uploaded: list[str] = []
+            try:
+                owner_id = fetch_owner_id(client, base_url, key, book_id) if assets else None
+                for _attempt in range(MAX_VERSION_ATTEMPTS):
+                    version = next_version(client, base_url, key, book_id)
+                    prefix = asset_prefix_for_version(version)
+                    if assets and owner_id:
+                        upload_assets(client, base_url, key, owner_id, book_id, prefix, assets, uploaded)
+                    try:
+                        record_parse_version(client, base_url, key, book_id, version, manifest_data)
+                    except VersionConflict:
+                        continue
+                    return "completed"
+            except BookGone:
+                # The owner deleted the book meanwhile: take back what this run uploaded,
+                # so no images are left without a book.
                 try:
-                    record_parse_version(client, base_url, key, book_id, version, manifest_data)
-                except VersionConflict:
-                    continue
-                return "completed"
+                    remove_objects(client, base_url, key, uploaded)
+                except httpx.HTTPError as exc:
+                    raise SyncError("book was deleted; could not remove the uploaded images") from exc
+                return "book_deleted"
             raise SyncError("could not allocate a manifest version")
         except (SyncError, httpx.HTTPError):
             # Best effort: record a generic failure on the book, then re-raise.
@@ -450,6 +496,9 @@ def main(argv: list[str]) -> int:
         return 1
     if outcome == "rejected_scanned":
         print("Book marked as failed: the PDF has no text layer (scanned).")
+        return 0
+    if outcome == "book_deleted":
+        print("The book was deleted during the parse; nothing was saved.")
         return 0
     print("Done.")
     return 0

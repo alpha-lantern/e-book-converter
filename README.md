@@ -4,7 +4,7 @@ Project Codex converts static PDFs into reflowable, SEO-friendly web books that 
 
 It is aimed at authors and small publishers who have a book or guide as a PDF and want a readable, indexable web version, and at developers who want to self-host that pipeline.
 
-> **Status: pre-alpha, under active revamp.** The pipeline works end to end. The parser was rebuilt in Phase 1 as a staged pipeline ("v2", now the default), but it has only been measured on synthetic test sets so far. Data formats, APIs and the admin UI may change without notice. Not recommended for production use yet.
+> **Status: pre-alpha, under active revamp.** The pipeline works end to end. The parser was rebuilt in Phase 1 as a staged pipeline ("v2", now the default), but it has only been measured on synthetic test sets so far. Data formats, APIs and the editor may change without notice. Not recommended for production use yet.
 
 ## What it does today
 
@@ -15,7 +15,7 @@ It is aimed at authors and small publishers who have a book or guide as a PDF an
 - Supports SEO metadata (title, description, keywords) that is synced from the `books` table into the manifest.
 - Supports one interactive widget: a YouTube embed.
 
-Not implemented yet: other widget types, and one-click PWA export from the admin UI (export is a CLI step today).
+Not implemented yet: other widget types, and one-click PWA export from the editor (export is a CLI step today).
 
 ## How the parser works
 
@@ -52,7 +52,7 @@ The hosted parse workflow installs Tesseract with English and Spanish. A book wh
 ## Architecture
 
 ```text
- Admin UI (Flutter web)
+ Editor (React web app, editor/)
    │  1. upload PDF
    ▼
  Supabase Storage (raw_pdfs, private)  +  books row in Postgres
@@ -74,7 +74,8 @@ Components:
 | :--- | :--- |
 | `engine/` | Python parser (`codex_engine`): the staged v2 pipeline, the legacy v1 parser, Pydantic manifest models, Typer CLI, and the gold/holdout scoring sets. |
 | `reader/` | Astro 6 + React reader and PWA shell. See [`reader/README.md`](reader/README.md). |
-| `admin/` | Flutter web admin dashboard for uploading and editing books. Scheduled to be replaced by a React editor. |
+| `editor/` | React + Vite web app for signing in, uploading PDFs and editing books. See [`docs/phase-2/DEVELOPING.md`](docs/phase-2/DEVELOPING.md). |
+| `packages/codex-ui/` | Shared React block renderers and the generated manifest types, used by the reader and the editor. |
 | `supabase/` | Database migrations, storage policies, and the `trigger-parser` Edge Function. |
 | `.github/workflows/` | `parse.yml` (parser worker) and `ci.yml` (tests, contract check, parser quality gate, reader build). |
 | `scripts/` | Export packaging, manifest sync, type generation and helper scripts. |
@@ -82,7 +83,7 @@ Components:
 
 ## Quickstart
 
-Prerequisites: Python 3.12+, Node.js 22.12+, and (only for the admin app) Flutter. Supabase is only needed for the hosted upload/preview flow; parsing, reading and exporting work locally without it.
+Prerequisites: Python 3.12+ and Node.js 22.12+. Supabase is only needed for the hosted upload/preview flow; parsing, reading and exporting work locally without it.
 
 Everything goes through the `./dev` CLI at the repo root. It creates a `venv/` and installs `engine/requirements.txt` on first use.
 
@@ -98,11 +99,12 @@ Everything goes through the `./dev` CLI at the repo root. It creates a `venv/` a
 # 3. Package the reader as an offline PWA zip (book_export.zip in the repo root)
 ./dev export manifest.json
 
-# Run the test suites (Python engine, then Flutter admin; the latter needs Flutter installed)
+# Run the Python engine tests
 ./dev test
 
-# Launch the Flutter admin dashboard (reads Supabase URL / anon key from your .env)
-./dev admin
+# Start the editor (copy editor/.env.example to editor/.env.local first,
+# or open http://localhost:5173/?mock=1 for the in-memory demo backend)
+npm run -w editor dev
 ```
 
 ### Measuring parser quality
@@ -150,7 +152,7 @@ To run the full upload → parse → preview flow you need your own:
 1. **Supabase project**: apply `supabase/migrations/` (for example with `supabase db push`) and deploy `supabase/functions/trigger-parser`.
 2. **Edge Function secrets**: `GITHUB_PAT`, `GITHUB_OWNER` and `GITHUB_REPO`, so the function can send a `repository_dispatch` event to your fork.
 3. **GitHub Actions secrets** on your fork, used by `parse.yml`: `NEXT_PUBLIC_SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`. The optional repository variable `CODEX_PIPELINE` selects the parser (default `v2`).
-4. **Local `.env`**: copy `.env.example` and fill in your project's values. Note that `./dev admin` currently reads `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY`, while `.env.example` lists `SUPABASE_URL` / `SUPABASE_ANON_KEY`; set the `NEXT_PUBLIC_*` names too until this is unified. Never commit `.env`, and never expose the service-role key to the browser.
+4. **Local env files**: the editor reads `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` from `editor/.env.local` (see `editor/.env.example`), and the reader reads `PUBLIC_SUPABASE_URL` and `PUBLIC_SUPABASE_ANON_KEY` (see `reader/.env.example`). Never commit env files, and never expose the service-role key to the browser.
 
 The manifest format is documented in [`docs/codex_specification.md`](docs/codex_specification.md); the generated JSON Schema at `packages/codex-ui/src/types/codex.schema.json` is authoritative. The database is described in [`docs/database_schema.md`](docs/database_schema.md).
 

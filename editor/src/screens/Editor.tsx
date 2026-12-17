@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router';
+import { Link, useBlocker, useNavigate, useParams } from 'react-router';
 import type { CodexManifest } from '@codex/ui/types';
 import { useBackend } from '../app/BackendContext';
 import { useLeaveCheck } from '../app/LeaveGuard';
@@ -110,6 +110,30 @@ export function Editor() {
 
   useLeaveCheck(() => ensureSaved('leave'));
 
+  // Any other navigation away from this book (browser back/forward, a redirect)
+  // waits for the pending save; if it cannot be saved, the user chooses to stay
+  // or discard. The in-app links already settled through useLeaveCheck, so they
+  // pass straight through (nothing is unsaved by then).
+  const blocker = useBlocker(
+    ({ currentLocation, nextLocation }) =>
+      currentLocation.pathname !== nextLocation.pathname && !!canvas.current?.hasUnsavedChanges(),
+  );
+  const blockerRef = useRef(blocker);
+  blockerRef.current = blocker;
+  useEffect(() => {
+    if (blocker.state !== 'blocked') return;
+    let active = true;
+    void ensureSaved('leave').then((ok) => {
+      const b = blockerRef.current;
+      if (!active || b.state !== 'blocked') return;
+      if (ok) b.proceed();
+      else b.reset();
+    });
+    return () => {
+      active = false;
+    };
+  }, [blocker.state, ensureSaved]);
+
   async function backToLibrary(e: React.MouseEvent<HTMLAnchorElement>) {
     if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
@@ -141,12 +165,17 @@ export function Editor() {
     } catch (err) {
       // The discarded canvas no longer saves; reopen the current version.
       if (discarded) void load();
-      const conflict = err instanceof BackendError && err.code === 'version_conflict';
+      const code = err instanceof BackendError ? err.code : null;
       setNotice({
         tone: 'error',
-        text: conflict
-          ? 'This book was changed in another tab or window. Reload the page to get the latest version, then try again.'
-          : 'The version could not be restored. Try again.',
+        text:
+          code === 'version_conflict'
+            ? 'This book was changed in another tab or window. Reload the page to get the latest version, then try again.'
+            : code === 'invalid_manifest'
+              ? `Version ${target.version} can’t be restored because it breaks a rule the editor needs${
+                  err instanceof BackendError && err.detail ? ` (${err.detail})` : ''
+                }. Keep editing the current version instead.`
+              : 'The version could not be restored. Try again.',
       });
     } finally {
       setRestoring(false);

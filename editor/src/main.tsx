@@ -1,7 +1,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { BrowserRouter } from 'react-router';
-import { AppRoutes } from './app/App';
+import { createBrowserRouter, RouterProvider } from 'react-router';
+import { appRouteObjects } from './app/App';
 import { AuthProvider } from './app/AuthContext';
 import { BackendProvider } from './app/BackendContext';
 import { readConfig } from './config';
@@ -37,13 +37,12 @@ void createBackend().then((created) => {
     );
     return;
   }
+  const router = createBrowserRouter(appRouteObjects);
   root.render(
     <StrictMode>
       <BackendProvider backend={created.backend} isMock={created.isMock}>
         <AuthProvider>
-          <BrowserRouter>
-            <AppRoutes />
-          </BrowserRouter>
+          <RouterProvider router={router} />
         </AuthProvider>
       </BackendProvider>
     </StrictMode>,

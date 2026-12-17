@@ -15,7 +15,7 @@ Never include real credentials, access tokens or other people's data in a report
 ## Threat model: PDF parser pipeline
 
 ```
-admin app --(user JWT)--> trigger-parser edge function --(GitHub token)-->
+editor --(user JWT)--> trigger-parser edge function --(GitHub token)-->
 repository_dispatch "parse-pdf" --> .github/workflows/parse.yml
   -> scripts/download_pdf.py   (service-role key)
   -> codex_engine.main         (no secrets; parses the untrusted PDF, writes manifest + assets/)
@@ -90,7 +90,7 @@ Assumptions and controls:
 
 ## Threat model: database and storage
 
-Clients (admin app, reader) talk to Postgres directly through PostgREST with the
+Clients (editor, reader) talk to Postgres directly through PostgREST with the
 anon key plus, for signed-in users, their JWT. Row Level Security and column
 privileges are therefore the access control; the client code is not.
 

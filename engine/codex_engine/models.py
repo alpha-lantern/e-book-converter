@@ -1,8 +1,8 @@
 from collections.abc import Iterator, Mapping
 from enum import Enum
-from typing import Any, Literal, Optional
+from typing import Annotated, Any, Literal, Optional
 from uuid import UUID, uuid4
-from pydantic import BaseModel, Field, PrivateAttr
+from pydantic import BaseModel, BeforeValidator, Field, PrivateAttr, StringConstraints
 
 class CodexBlockType(str, Enum):
     """Enum for the different types of blocks in a codex."""
@@ -41,6 +41,25 @@ class CodexStyle(BaseModel):
     font_style: Optional[str] = None
 
 
+# Block id format (docs/phase-2/CONTRACTS.md section 2): 1-64 chars of
+# [A-Za-z0-9_-]. The parser generates UUID strings, the editor "b-<10 chars>";
+# both match. Keep in sync with supabase/scripts/sql_manifest_schema.py.
+BLOCK_ID_PATTERN = r"^[A-Za-z0-9_-]{1,64}$"
+
+
+def new_block_id() -> str:
+    """A fresh block id (a UUID4 string, which satisfies BLOCK_ID_PATTERN)."""
+    return str(uuid4())
+
+
+def _uuid_to_str(value: Any) -> Any:
+    # Older callers pass uuid.UUID objects; store them as their canonical string.
+    return str(value) if isinstance(value, UUID) else value
+
+
+BlockId = Annotated[str, StringConstraints(pattern=BLOCK_ID_PATTERN), BeforeValidator(_uuid_to_str)]
+
+
 def _is_none(value: Any) -> bool:
     return value is None
 
@@ -68,7 +87,7 @@ class CodexBlock(BaseModel):
     omitted from serialized output when unset, so text-only manifests stay
     compact and unchanged.
     """
-    id: UUID = Field(default_factory=uuid4)
+    id: BlockId = Field(default_factory=new_block_id)
     type: CodexBlockType
     content: str
     page: int = 1
@@ -115,7 +134,7 @@ class CodexMeta(BaseModel):
     warnings: list[str] = Field(default_factory=list, exclude_if=_is_empty)
 
 
-class BlockMap(Mapping[UUID, CodexBlock]):
+class BlockMap(Mapping[str, CodexBlock]):
     """
     Read-only, always-current ``{block.id: block}`` view over a manifest's blocks.
 
@@ -133,7 +152,8 @@ class BlockMap(Mapping[UUID, CodexBlock]):
     def __init__(self, manifest: "CodexManifest") -> None:
         self._manifest = manifest
 
-    def __getitem__(self, block_id: UUID) -> CodexBlock:
+    def __getitem__(self, block_id: str) -> CodexBlock:
+        block_id = _uuid_to_str(block_id)
         manifest = self._manifest
         block = manifest._lookup_cached(block_id)
         if block is None:
@@ -143,7 +163,7 @@ class BlockMap(Mapping[UUID, CodexBlock]):
                 raise KeyError(block_id)
         return block
 
-    def __iter__(self) -> Iterator[UUID]:
+    def __iter__(self) -> Iterator[str]:
         return iter(self._manifest._rebuild_block_index())
 
     def __len__(self) -> int:
@@ -161,7 +181,7 @@ class CodexManifest(BaseModel):
     assets: dict = Field(default_factory=dict)
 
     # Runtime-only lookup cache: private attrs are never serialized or in the schema.
-    _block_index: dict[UUID, int] = PrivateAttr(default_factory=dict)
+    _block_index: dict[str, int] = PrivateAttr(default_factory=dict)
 
     @property
     def block_map(self) -> BlockMap:
@@ -173,7 +193,7 @@ class CodexManifest(BaseModel):
         """
         return BlockMap(self)
 
-    def _lookup_cached(self, block_id: UUID) -> Optional[CodexBlock]:
+    def _lookup_cached(self, block_id: str) -> Optional[CodexBlock]:
         index = self._block_index.get(block_id)
         if index is not None and index < len(self.blocks):
             block = self.blocks[index]
@@ -181,7 +201,7 @@ class CodexManifest(BaseModel):
                 return block
         return None
 
-    def _rebuild_block_index(self) -> dict[UUID, int]:
+    def _rebuild_block_index(self) -> dict[str, int]:
         # Assign a fresh dict (never mutate) so model_copy() siblings don't share state.
         self._block_index = {block.id: i for i, block in enumerate(self.blocks)}
         return self._block_index

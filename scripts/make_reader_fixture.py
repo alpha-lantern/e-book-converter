@@ -40,7 +40,7 @@ ID_NAMESPACE = uuid.UUID("6f1c0c2e-6d1a-4c55-9a3e-0c0de7f1c5a1")
 def build() -> str:
     manifest = convert(SOURCE_PDF)
     for i, block in enumerate(manifest.blocks):
-        block.id = uuid.uuid5(ID_NAMESPACE, f"{SOURCE_PDF.stem}:{i}")
+        block.id = str(uuid.uuid5(ID_NAMESPACE, f"{SOURCE_PDF.stem}:{i}"))
     manifest.meta.title = "Running a Calm Household"
     manifest.meta.author = "Codex Sample (synthetic)"
     manifest.meta.description = (

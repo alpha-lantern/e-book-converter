@@ -33,7 +33,7 @@
       "description": "A block of content in a codex.\n\nThe optional fields below are only meaningful for some block types and are\nomitted from serialized output when unset, so text-only manifests stay\ncompact and unchanged.",
       "properties": {
         "id": {
-          "format": "uuid",
+          "pattern": "^[A-Za-z0-9_-]{1,64}$",
           "title": "Id",
           "type": "string"
         },

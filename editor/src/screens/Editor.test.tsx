@@ -81,6 +81,24 @@ describe('editor', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(/changed in another tab/);
   });
 
+  it('explains when an old version cannot be restored because it is invalid', async () => {
+    const user = userEvent.setup();
+    const backend = testBackend({ signedIn: true });
+    const { garden } = backend.debug.seedIds;
+    const cur = await backend.getManifest(garden);
+    const bad = backend.debug.addParseVersion(garden, {
+      ...cur.manifest,
+      blocks: [{ id: 'bad id', type: 'p', content: 'x', bbox: { x0: 0, y0: 0, x1: 0, y1: 0 } }],
+    });
+    const good = await backend.restoreVersion(garden, cur.version, (await backend.getManifest(garden)).revision);
+    await openGarden(backend);
+    await user.click(screen.getByRole('button', { name: new RegExp(`Version ${good.version}`) }));
+    await user.click(screen.getByRole('button', { name: `Restore version ${bad}` }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Restore' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(new RegExp(`Version ${bad} can’t be restored`));
+    expect(screen.getByRole('button', { name: new RegExp(`Version ${good.version}`) })).toBeInTheDocument();
+  });
+
   it('updates book details and SEO', async () => {
     const user = userEvent.setup();
     const backend = testBackend({ signedIn: true });
@@ -224,6 +242,64 @@ describe('editor', () => {
       await user.click(screen.getByRole('button', { name: 'Sign out' }));
       await user.click(within(await screen.findByRole('dialog', {}, { timeout: 10_000 })).getByRole('button', { name: 'Discard them and leave' }));
       expect(await screen.findByRole('heading', { name: /sign in/i }, { timeout: 10_000 })).toBeInTheDocument();
+    });
+
+    /** Library, then the book: browser back returns to the library. */
+    async function openGardenFromLibrary(backend: ReturnType<typeof testBackend>) {
+      const utils = renderApp(['/', `/books/${backend.debug.seedIds.garden}`], backend);
+      await screen.findByRole('button', { name: /^Version \d/ });
+      return utils;
+    }
+
+    it('browser back with nothing unsaved leaves at once', async () => {
+      const backend = testBackend({ signedIn: true });
+      const { router } = await openGardenFromLibrary(backend);
+      await act(() => router.navigate(-1));
+      expect(await screen.findByRole('heading', { name: 'Your books' })).toBeInTheDocument();
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    it('browser back waits for the pending save, then leaves', async () => {
+      const user = userEvent.setup();
+      const backend = testBackend({ signedIn: true });
+      const bookId = backend.debug.seedIds.garden;
+      const { router } = await openGardenFromLibrary(backend);
+      // Where the app was when each save finished: still on the book.
+      const pathAtSave: string[] = [];
+      const save = backend.saveManifest.bind(backend);
+      backend.saveManifest = async (...args) => {
+        const r = await save(...args);
+        pathAtSave.push(router.state.location.pathname);
+        return r;
+      };
+      await typeInBook(user, ' Before back.');
+      await act(() => router.navigate(-1));
+      expect(await screen.findByRole('heading', { name: 'Your books' }, { timeout: 10_000 })).toBeInTheDocument();
+      expect(router.state.location.pathname).toBe('/');
+      const block = (await backend.getManifest(bookId)).manifest.blocks?.find((b) => b.id === 'g-ch1-p1');
+      expect(block?.content).toMatch(/Before back\.$/);
+      expect(pathAtSave).toEqual([`/books/${bookId}`]);
+    });
+
+    it('browser back asks when changes cannot be saved: Cancel stays, Discard leaves', async () => {
+      const user = userEvent.setup();
+      const backend = testBackend({ signedIn: true });
+      const bookId = backend.debug.seedIds.garden;
+      const { router } = await openGardenFromLibrary(backend);
+      await typeInBook(user, ' Mine.');
+      backend.debug.touchRevision(bookId); // another tab saved: this save will conflict
+      await act(() => router.navigate(-1));
+      let prompt = await screen.findByRole('dialog', { name: 'Your latest changes are not saved' }, { timeout: 10_000 });
+      await user.click(within(prompt).getByRole('button', { name: 'Cancel' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      expect(router.state.location.pathname).toBe(`/books/${bookId}`);
+      expect(p1().textContent).toMatch(/Mine\.$/);
+
+      await act(() => router.navigate(-1));
+      prompt = await screen.findByRole('dialog', { name: 'Your latest changes are not saved' }, { timeout: 10_000 });
+      await user.click(within(prompt).getByRole('button', { name: 'Discard them and leave' }));
+      expect(await screen.findByRole('heading', { name: 'Your books' }, { timeout: 10_000 })).toBeInTheDocument();
+      expect(router.state.location.pathname).toBe('/');
     });
 
     it('warns before the page unloads while changes are unsaved', async () => {

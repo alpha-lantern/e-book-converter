@@ -106,18 +106,22 @@ the canvas away, the editor saves what is pending and waits for it
 - **Restoring a version:** pending edits are saved first (as an edit version),
   then the restore runs with the new revision.
 - **Leaving through the app:** the "Library" back link, the "Codex" header link
-  and "Sign out" wait for the save (`app/LeaveGuard.tsx`). The app uses a
-  declarative `<BrowserRouter>`, so react-router's `useBlocker` is not
-  available; other in-app links must call `useLeaveGuard().confirmLeave()`
-  before they navigate.
+  and "Sign out" wait for the save (`app/LeaveGuard.tsx`), so the prompt
+  appears before anything changes. Sign-out is not a navigation, so it must
+  keep going through `useLeaveGuard().confirmLeave()`.
+- **Browser back/forward, and any other navigation away from the book:** the
+  app runs in a data router (`createBrowserRouter` in `main.tsx`, with one
+  catch-all route that renders the existing `<Routes>`), so the editor holds
+  the navigation with react-router's `useBlocker` until the pending save is
+  done, then lets it through. In-app links that already settled pass straight
+  through.
 - **When the save fails** (conflict, invalid manifest, offline, signed out),
   a dialog asks whether to discard the changes. Cancel keeps the user in the
   editor with the changes; "Discard" drops them.
 - **Closing or reloading the tab:** the browser's own "leave site?" warning
   appears while changes are unsaved (`beforeunload`), and a save is sent.
-- **Browser back/forward** is not intercepted. The canvas sends the pending
-  save when it unmounts, without waiting or asking; if that save fails, the
-  changes are lost.
+- **Unmount:** as a last resort the canvas still sends a pending save when it
+  unmounts, without waiting.
 
 ## 5. CI
 

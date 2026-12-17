@@ -287,6 +287,34 @@ describe('deleteBook and the book’s files (mock)', () => {
   });
 });
 
+// restore_version re-validates the restored version (20261218000000). An
+// invalid stored version can only be planted through the mock's debug hook.
+describe('restoreVersion validation (mock)', () => {
+  let mock: MockBackend;
+  beforeEach(async () => {
+    mock = createMockBackend({ autoProcessSeed: false });
+    await mock.auth.signIn(MOCK_DEMO_USER.email, MOCK_DEMO_USER.password);
+  });
+  afterEach(() => mock.debug.dispose());
+
+  it('refuses to restore a version that breaks a section 2 rule, and writes nothing', async () => {
+    const { garden } = mock.debug.seedIds;
+    const cur = await mock.getManifest(garden);
+    const bad: CodexManifest = {
+      ...cur.manifest,
+      blocks: [{ id: 'bad id', type: 'p', content: 'x', bbox: { x0: 0, y0: 0, x1: 0, y1: 0 } }],
+    };
+    const badVersion = mock.debug.addParseVersion(garden, bad); // becomes current
+    // Restore a valid version on top, so the bad one is an older version.
+    const good = await mock.restoreVersion(garden, cur.version, (await mock.getManifest(garden)).revision);
+    const listBefore = await mock.listVersions(garden);
+    const e = await expectCode(mock.restoreVersion(garden, badVersion, good.revision), 'invalid_manifest');
+    expect(e.detail).toMatch(/id/i);
+    expect(await mock.listVersions(garden)).toEqual(listBefore);
+    expect((await mock.getManifest(garden)).version).toBe(good.version);
+  });
+});
+
 const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
 if (env.CODEX_CONTRACT_SUPABASE === '1') {
   runContract('supabase', async () => {
