@@ -30,6 +30,8 @@ BOOK = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
 BASE = "https://project.example.test"
 WEBP = b"RIFF\x20\x00\x00\x00WEBPVP8 " + b"\x00" * 20
 KEY = "secret-test-key"
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 20
+COVER_WEBP = b"RIFF\x20\x00\x00\x00WEBPVP8 " + b"\x01" * 20
 
 
 def _block(type_, content="", **kw) -> CodexBlock:
@@ -187,8 +189,9 @@ class FakeSupabase:
     """httpx.MockTransport handler emulating the PostgREST/Storage calls of a parse sync."""
 
     def __init__(self, owner=OWNER, latest_version=None, conflicts=0, upload_status=200,
-                 book_exists=True, deleted_on_commit=False, remove_status=200):
+                 book_exists=True, deleted_on_commit=False, remove_status=200, cover_upload_status=200):
         self.owner = owner
+        self.cover_upload_status = cover_upload_status
         self.book_exists = book_exists
         self.deleted_on_commit = deleted_on_commit
         self.remove_status = remove_status
@@ -218,10 +221,15 @@ class FakeSupabase:
             self.removed.extend(body["prefixes"])
             return httpx.Response(self.remove_status, json=[])
         if path.startswith("/storage/"):
-            assert request.headers["content-type"] == "image/webp"
-            assert request.content == WEBP
+            if path.endswith(".png"):
+                assert request.headers["content-type"] == "image/png"
+                assert request.content == PNG
+            else:
+                assert request.headers["content-type"] == "image/webp"
+                assert request.content in (WEBP, COVER_WEBP)
             self.uploads.append(path)
-            return httpx.Response(self.upload_status, text=f"bad mime {KEY} {OWNER}")
+            status = self.cover_upload_status if "/cover" in path else self.upload_status
+            return httpx.Response(status, text=f"bad mime {KEY} {OWNER}")
         if request.method == "POST" and path == "/rest/v1/rpc/record_parse_version":
             body = json.loads(request.content)
             self.commits.append(body)
@@ -605,3 +613,157 @@ def test_workflow_actions_stay_pinned():
     import re
     for ref in re.findall(r"uses:\s*(\S+)", text):
         assert re.fullmatch(r"[\w.-]+/[\w.-]+@[0-9a-f]{40}", ref), ref
+
+
+# ------------------------------------------------------------------ manifest rules (phase 3)
+
+
+def test_sync_commits_the_normalized_manifest(tmp_path, monkeypatch, supabase_env):
+    fake = FakeSupabase()
+    _patch_client(monkeypatch, fake)
+    long_text = ("A sentence of words. " * 1500).strip()     # ~31 500 chars
+    m = _manifest([_block("p", long_text), _block("p", "a [bad](javascript:x) link")])
+    first_id = m["blocks"][0]["id"]
+    assert sync_manifest.sync_manifest(BOOK, _write(tmp_path, m)) == "completed"
+    blocks = fake.commits[0]["p_manifest"]["blocks"]
+    assert [b["type"] for b in blocks] == ["p", "p", "p"]
+    assert blocks[0]["id"] == first_id and len({b["id"] for b in blocks}) == 3
+    assert all(len(b["content"]) <= 20000 for b in blocks)
+    assert blocks[2]["content"] == "a bad link"
+
+
+def test_sync_rejects_a_too_large_book_before_uploading(tmp_path, monkeypatch, supabase_env, capsys):
+    fake = FakeSupabase()
+    _patch_client(monkeypatch, fake)
+    m = _manifest([_block("p", f"b{i}") for i in range(20001)])
+    path = _write(tmp_path, m, {"cover.webp": COVER_WEBP})
+    assert sync_manifest.main(["x", BOOK, path]) == 0
+    assert "too_large" in capsys.readouterr().out
+    assert [method for method, _ in fake.seen] == ["PATCH"]       # nothing uploaded or committed
+    body = fake.patches[0][1]
+    assert body["status"] == "failed" and body["status_detail"] is None
+    assert body["error_log"].startswith("This PDF is too large for one book (20 001 blocks / ")
+    assert body["error_log"].endswith(
+        " MB; the limits are 20 000 blocks and 5 MB). Split it into smaller PDFs.")
+
+
+def test_sync_fails_generically_on_a_rule_normalize_cannot_fix(tmp_path, monkeypatch, supabase_env):
+    fake = FakeSupabase()
+    _patch_client(monkeypatch, fake)
+    m = _manifest([_block("widget", "", properties={"kind": "vimeo", "video_id": "x"})])
+    with pytest.raises(sync_manifest.SyncError, match="Block 1: only YouTube widgets"):
+        sync_manifest.sync_manifest(BOOK, _write(tmp_path, m))
+    assert not fake.commits and not fake.uploads
+    assert fake.patches[-1][1]["error_log"] == sync_manifest.GENERIC_FAILURE_LOG
+
+
+# ------------------------------------------------------------------ parsed cover (phase 3)
+
+
+def _cover_files(tmp_path):
+    for name, data in (("cover.webp", COVER_WEBP), ("cover-192.png", PNG), ("cover-512.png", PNG)):
+        (tmp_path / name).write_bytes(data)
+
+
+def test_cover_file_names_match_the_engine():
+    from codex_engine.cover import COVER_FILES
+    assert tuple(sync_manifest.COVER_CONTENT_TYPES) == COVER_FILES
+
+
+def test_sync_uploads_the_cover_with_the_images_and_says_so(tmp_path, monkeypatch, supabase_env):
+    fake = FakeSupabase(latest_version=1)
+    _patch_client(monkeypatch, fake)
+    m = _manifest([_block("image", src="assets/a.webp")])
+    path = _write(tmp_path, m, {"a.webp": WEBP})
+    _cover_files(tmp_path)
+    assert sync_manifest.sync_manifest(BOOK, path) == "completed"
+    prefix = f"/storage/v1/object/book_images/{OWNER}/{BOOK}/p2"
+    assert fake.uploads == [f"{prefix}/a.webp", f"{prefix}/cover.webp", f"{prefix}/cover-192.png",
+                            f"{prefix}/cover-512.png"]
+    assert fake.commits[0]["p_has_cover"] is True
+
+
+def test_sync_cover_without_images_still_reads_the_owner(tmp_path, monkeypatch, supabase_env):
+    fake = FakeSupabase()
+    _patch_client(monkeypatch, fake)
+    path = _write(tmp_path, _manifest([_block("p", "x")]))
+    _cover_files(tmp_path)
+    assert sync_manifest.sync_manifest(BOOK, path) == "completed"
+    assert len(fake.uploads) == 3 and fake.commits[0]["p_has_cover"] is True
+
+
+def test_sync_without_cover_passes_false(tmp_path, monkeypatch, supabase_env):
+    fake = FakeSupabase()
+    _patch_client(monkeypatch, fake)
+    sync_manifest.sync_manifest(BOOK, _write(tmp_path, _manifest([_block("p", "x")])))
+    assert fake.commits[0]["p_has_cover"] is False
+
+
+@pytest.mark.parametrize("breakage", ["missing", "not_png", "not_webp", "symlink", "too_big"])
+def test_sync_unusable_cover_only_warns(tmp_path, monkeypatch, supabase_env, capsys, breakage):
+    fake = FakeSupabase()
+    _patch_client(monkeypatch, fake)
+    path = _write(tmp_path, _manifest([_block("p", "x")]))
+    _cover_files(tmp_path)
+    if breakage == "missing":
+        (tmp_path / "cover-512.png").unlink()
+    elif breakage == "not_png":
+        (tmp_path / "cover-192.png").write_bytes(WEBP)
+    elif breakage == "not_webp":
+        (tmp_path / "cover.webp").write_bytes(PNG)
+    elif breakage == "symlink":
+        (tmp_path / "cover-512.png").unlink()
+        (tmp_path / "cover-512.png").symlink_to(tmp_path / "cover-192.png")
+    else:
+        monkeypatch.setattr(sync_manifest, "MAX_ASSET_BYTES", 10)
+    assert sync_manifest.sync_manifest(BOOK, path) == "completed"
+    assert "Warning" in capsys.readouterr().out
+    assert not fake.uploads and fake.commits[0]["p_has_cover"] is False
+
+
+def test_sync_cover_upload_failure_only_warns(tmp_path, monkeypatch, supabase_env, capsys):
+    fake = FakeSupabase(cover_upload_status=500)
+    _patch_client(monkeypatch, fake)
+    path = _write(tmp_path, _manifest([_block("p", "x")]))
+    _cover_files(tmp_path)
+    assert sync_manifest.sync_manifest(BOOK, path) == "completed"
+    out = capsys.readouterr().out
+    assert "cover upload failed with HTTP 500" in out and KEY not in out
+    assert fake.commits[0]["p_has_cover"] is False
+
+
+def test_sync_cover_is_skipped_when_an_image_has_a_cover_name(tmp_path, monkeypatch, supabase_env):
+    fake = FakeSupabase()
+    _patch_client(monkeypatch, fake)
+    m = _manifest([_block("image", src="assets/cover.webp")])
+    path = _write(tmp_path, m, {"cover.webp": WEBP})
+    _cover_files(tmp_path)
+    sync_manifest.sync_manifest(BOOK, path)
+    assert fake.uploads == [f"/storage/v1/object/book_images/{OWNER}/{BOOK}/p1/cover.webp"]
+    assert fake.commits[0]["p_has_cover"] is False
+
+
+def test_sync_cover_is_uploaded_again_on_a_version_conflict(tmp_path, monkeypatch, supabase_env):
+    fake = FakeSupabase(latest_version=1, conflicts=1)
+    _patch_client(monkeypatch, fake)
+    path = _write(tmp_path, _manifest([_block("p", "x")]))
+    _cover_files(tmp_path)
+    assert sync_manifest.sync_manifest(BOOK, path) == "completed"
+    assert [u.rsplit("/", 2)[1] for u in fake.uploads] == ["p2"] * 3 + ["p3"] * 3
+    assert [c["p_has_cover"] for c in fake.commits] == [True, True]
+
+
+def test_sync_book_deleted_removes_the_cover_too(tmp_path, monkeypatch, supabase_env):
+    fake = FakeSupabase(deleted_on_commit=True)
+    _patch_client(monkeypatch, fake)
+    path = _write(tmp_path, _manifest([_block("p", "x")]))
+    _cover_files(tmp_path)
+    assert sync_manifest.sync_manifest(BOOK, path) == "book_deleted"
+    assert sorted(fake.removed) == sorted(f"{OWNER}/{BOOK}/p1/{n}" for n in sync_manifest.COVER_CONTENT_TYPES)
+
+
+def test_cover_object_path_rejects_other_names():
+    with pytest.raises(sync_manifest.SyncError):
+        sync_manifest.cover_object_path(OWNER, BOOK, "p1", "../x.png")
+    with pytest.raises(ps.ValidationError):
+        sync_manifest.cover_object_path(OWNER, BOOK, "../p1", "cover.webp")

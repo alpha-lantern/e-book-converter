@@ -215,6 +215,10 @@ engine/gold/private/*
 reader/src/fixtures/local_manifest.json
 # ...and its images, copied there by `./dev reader`.
 reader/public/local-assets/
+# Parsed covers written next to a manifest by `./dev parse` (page 1 of a possibly private PDF).
+cover.webp
+cover-192.png
+cover-512.png
 
 # Generated test artifacts (the PDF names below must stay AFTER the `!engine/...` exceptions
 # above so they still win for local copies in engine/gold/pdfs/)

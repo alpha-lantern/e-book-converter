@@ -18,9 +18,17 @@ from supabase import create_client, Client
 import sync_manifest
 from codex_engine.extractor import stream_text_with_metadata
 from codex_engine.heuristics import calculate_base_size, cluster_spans_by_y, classify_block
+from codex_engine.cover import render_cover, write_cover
 from codex_engine.models import CodexManifest, CodexMeta, CodexSEO
 
 app = typer.Typer()
+
+OUTCOME_TEXTS = {
+    "completed": "Parsing completed successfully.",
+    "rejected_scanned": "Book marked as failed: the PDF has no text layer (scanned).",
+    "too_large": "Book marked as failed (too_large): the PDF is too large for one book.",
+    "book_deleted": "The book was deleted during the parse; nothing was saved.",
+}
 
 def download_pdf(supabase: Client, input_source: str, dest_path: str):
     """
@@ -156,10 +164,13 @@ def main(
             manifest_path = os.path.join(out_dir, "manifest.json")
             with open(manifest_path, "w", encoding="utf-8") as fh:
                 json.dump(manifest.model_dump(mode="json"), fh)
+            # Parsed cover (page 1) next to the manifest; optional, never fails the parse.
+            cover = render_cover(temp_path)
+            if cover is not None:
+                write_cover(out_dir, cover)
             outcome = sync_manifest.sync_manifest(book_id, manifest_path)
 
-        typer.echo("Parsing completed successfully." if outcome == "completed"
-                   else "Book marked as failed: the PDF has no text layer (scanned).")
+        typer.echo(OUTCOME_TEXTS.get(outcome, "Parsing completed successfully."))
 
     except Exception as e:
         # Details stay in the local log; the book gets the generic message.

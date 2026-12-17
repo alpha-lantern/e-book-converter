@@ -23,6 +23,21 @@ run uploaded are removed again. Either way the script prints a notice and exits
 0 (there is nothing left to save). If that removal fails it exits 1, and
 supabase/scripts/sweep_orphaned_images.py can clean up later.
 
+Manifest rules (docs/phase-3/CONTRACTS.md section 1): before anything is
+uploaded the manifest goes through codex_engine.manifest_rules.normalize()
+(long text blocks split, unsafe links made plain text, ids filled) and is then
+checked with manifest_rules.problems(), the Python copy of the SQL
+codex_manifest_problem() that record_parse_version also runs. A book that is
+still over 20 000 blocks or 5 MB is marked failed with the `too_large` message
+(exit code 0, like a scanned PDF: the input is unsupported). Any other problem
+is a generic failure.
+
+Cover (CONTRACTS section 4): when cover.webp, cover-192.png and cover-512.png
+lie next to the manifest (written by `codex_engine.main parse`), they are
+uploaded into the same pN/ folder as the images and record_parse_version gets
+p_has_cover => true. A missing, invalid or failed cover only prints a warning:
+the book is then stored without one (p_has_cover => false).
+
 Progress: --stage writes a fixed, user-facing books.status_detail text (only
 while the book is still processing). It is best effort and never fails the run.
 
@@ -62,6 +77,7 @@ from pipeline_security import (
     asset_name_from_src,
     asset_prefix_for_version,
     image_object_path,
+    validate_asset_prefix,
     validate_book_id,
     validate_owner_id,
 )
@@ -90,6 +106,15 @@ SCANNED_OCR_FAILED_ERROR_LOG = (
 )
 TEXT_BLOCK_TYPES = frozenset({"h1", "h2", "h3", "h4", "h5", "h6", "p", "li", "caption"})
 
+# Parsed cover files (codex_engine/cover.py writes them next to the manifest) and
+# their content types. Fixed names: nothing about them comes from the PDF.
+COVER_CONTENT_TYPES = {
+    "cover.webp": "image/webp",
+    "cover-192.png": "image/png",
+    "cover-512.png": "image/png",
+}
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+
 # Version allocation retries (another parse or an editor save took the number).
 MAX_VERSION_ATTEMPTS = 3
 
@@ -113,6 +138,24 @@ class VersionConflict(SyncError):
 
 class BookGone(SyncError):
     """The book was deleted while it was being parsed."""
+
+
+def apply_manifest_rules(manifest: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
+    """normalize() the manifest, then check it like codex_manifest_problem() does.
+
+    Returns ``(normalized manifest, None)`` when it can be stored, or
+    ``(normalized manifest, error_log)`` with the user-facing too_large text when
+    the book is over the size limits. Raises SyncError for any other problem
+    (the message names the rule and block number only, never content)."""
+    from codex_engine import manifest_rules
+
+    normalized = manifest_rules.normalize(manifest)
+    found = manifest_rules.problems(normalized)
+    if manifest_rules.size_problems(found):
+        return normalized, manifest_rules.too_large_message(normalized)
+    if found:
+        raise SyncError(f"manifest breaks the manifest rules ({found[0]})")
+    return normalized, None
 
 
 def load_and_validate_manifest(manifest_path: str) -> dict[str, Any]:
@@ -206,10 +249,53 @@ def collect_assets(manifest: dict[str, Any], assets_dir: str) -> dict[str, bytes
             data = fh.read(MAX_ASSET_BYTES + 1)
         if len(data) > MAX_ASSET_BYTES:
             raise SyncError("asset exceeds size limit")
-        if len(data) < 12 or data[:4] != b"RIFF" or data[8:12] != b"WEBP":
+        if not _is_webp(data):
             raise SyncError("asset is not a WebP image")
         assets[name] = data
     return assets
+
+
+def _is_webp(data: bytes) -> bool:
+    return len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP"
+
+
+def collect_cover(manifest_dir: str, asset_names: Any = ()) -> dict[str, bytes]:
+    """The parsed cover files next to the manifest, or {} when there is no usable cover.
+
+    All three files must be regular files (no symlinks) within the per-file cap,
+    with a WebP / PNG signature. Anything else prints a warning and gives {}: a
+    cover never fails the parse."""
+    if any(name in COVER_CONTENT_TYPES for name in asset_names):
+        print("Warning: an image is named like a cover file; storing the book without a cover.")
+        return {}
+    cover: dict[str, bytes] = {}
+    for name, content_type in COVER_CONTENT_TYPES.items():
+        path = os.path.join(manifest_dir, name)
+        try:
+            info = os.lstat(path)
+        except OSError:
+            if cover:
+                print("Warning: the cover is incomplete; storing the book without a cover.")
+            return {}
+        if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_ASSET_BYTES:
+            print("Warning: a cover file is not usable; storing the book without a cover.")
+            return {}
+        with open(path, "rb") as fh:
+            data = fh.read(MAX_ASSET_BYTES + 1)
+        valid = _is_webp(data) if content_type == "image/webp" else data[:8] == PNG_SIGNATURE
+        if len(data) > MAX_ASSET_BYTES or not valid:
+            print("Warning: a cover file is not usable; storing the book without a cover.")
+            return {}
+        cover[name] = data
+    return cover
+
+
+def cover_object_path(owner_id: str, book_id: str, asset_prefix: str, name: str) -> str:
+    """Object path of a cover file: "<owner>/<book>/<prefix>/<cover file>"."""
+    if name not in COVER_CONTENT_TYPES:
+        raise SyncError("unexpected cover file name")
+    return (f"{validate_owner_id(owner_id)}/{validate_book_id(book_id)}/"
+            f"{validate_asset_prefix(asset_prefix)}/{name}")
 
 
 def fetch_owner_id(client: httpx.Client, base_url: str, key: str, book_id: str) -> str:
@@ -240,21 +326,48 @@ def upload_assets(
     Each object path is appended to ``uploaded`` once its upload succeeded."""
     for name, data in assets.items():
         path = image_object_path(owner_id, book_id, asset_prefix, name)
-        response = client.post(
-            f"{base_url}/storage/v1/object/{IMAGES_BUCKET}/{quote(path, safe='/')}",
-            headers={
-                "apikey": key,
-                "Authorization": f"Bearer {key}",
-                "Content-Type": ASSET_CONTENT_TYPE,
-                "cache-control": ASSET_CACHE_CONTROL,
-                # A retried commit may re-upload into a prefix used by a failed attempt.
-                "x-upsert": "true",
-            },
-            content=data,
-        )
-        response.raise_for_status()
-        if uploaded is not None and path not in uploaded:
-            uploaded.append(path)
+        _upload_object(client, base_url, key, path, data, ASSET_CONTENT_TYPE, uploaded)
+
+
+def upload_cover(
+    client: httpx.Client, base_url: str, key: str, owner_id: str, book_id: str,
+    asset_prefix: str, cover: dict[str, bytes], uploaded: list[str] | None = None,
+) -> bool:
+    """Upload the cover files next to the version's images. Best effort: returns
+    False (after a warning) instead of raising when an upload fails."""
+    try:
+        for name, data in cover.items():
+            path = cover_object_path(owner_id, book_id, asset_prefix, name)
+            _upload_object(client, base_url, key, path, data, COVER_CONTENT_TYPES[name], uploaded)
+    except httpx.HTTPStatusError as exc:
+        print(f"Warning: cover upload failed with HTTP {exc.response.status_code}; "
+              "storing the book without a cover.")
+        return False
+    except httpx.HTTPError:
+        print("Warning: cover upload failed; storing the book without a cover.")
+        return False
+    return True
+
+
+def _upload_object(
+    client: httpx.Client, base_url: str, key: str, path: str, data: bytes, content_type: str,
+    uploaded: list[str] | None,
+) -> None:
+    response = client.post(
+        f"{base_url}/storage/v1/object/{IMAGES_BUCKET}/{quote(path, safe='/')}",
+        headers={
+            "apikey": key,
+            "Authorization": f"Bearer {key}",
+            "Content-Type": content_type,
+            "cache-control": ASSET_CACHE_CONTROL,
+            # A retried commit may re-upload into a prefix used by a failed attempt.
+            "x-upsert": "true",
+        },
+        content=data,
+    )
+    response.raise_for_status()
+    if uploaded is not None and path not in uploaded:
+        uploaded.append(path)
 
 
 # Storage API: DELETE /object/<bucket> takes at most 1 000 paths per call.
@@ -293,10 +406,12 @@ def next_version(client: httpx.Client, base_url: str, key: str, book_id: str) ->
 
 
 def record_parse_version(
-    client: httpx.Client, base_url: str, key: str, book_id: str, version: int, manifest: dict[str, Any]
+    client: httpx.Client, base_url: str, key: str, book_id: str, version: int, manifest: dict[str, Any],
+    has_cover: bool = False,
 ) -> None:
     """Atomic commit via the service-role RPC (version row, current_version,
-    codex_manifests, status=completed). Raises VersionConflict if N was taken."""
+    codex_manifests, status=completed; with ``has_cover`` also
+    books.parsed_cover_prefix = 'pN'). Raises VersionConflict if N was taken."""
     response = client.post(
         f"{base_url}/rest/v1/rpc/record_parse_version",
         headers=_headers(key, "return=representation"),
@@ -305,6 +420,7 @@ def record_parse_version(
             "p_version": version,
             "p_manifest": manifest,
             "p_parser_version": PARSER_VERSION,
+            "p_has_cover": bool(has_cover),
         },
     )
     if response.status_code == 400:
@@ -346,7 +462,7 @@ def _patch_status(
 def sync_manifest(book_id: str, manifest_path: str) -> str:
     """Store the manifest (and its assets).
 
-    Returns "completed", "rejected_scanned" or "book_deleted"."""
+    Returns "completed", "rejected_scanned", "too_large" or "book_deleted"."""
     from download_pdf import PipelineError, validate_supabase_url
 
     book_id = validate_book_id(book_id)
@@ -369,22 +485,33 @@ def sync_manifest(book_id: str, manifest_path: str) -> str:
                                "status_detail": None})
                 return "rejected_scanned"
 
-            # 1. Progress text (best effort).
+            # 1. Section 2 rules, before anything is uploaded: normalize, then check.
+            manifest_data, too_large_log = apply_manifest_rules(manifest_data)
+            if too_large_log is not None:
+                _patch_status(client, base_url, key, book_id,
+                              {"status": "failed", "error_log": too_large_log, "status_detail": None})
+                return "too_large"
+
+            # 2. Progress text (best effort).
             report_stage_with(client, base_url, key, book_id, "saving")
 
-            # 2. Upload images under p<N>, then commit version N atomically.
-            assets_dir = os.path.join(os.path.dirname(os.path.abspath(manifest_path)), "assets")
-            assets = collect_assets(manifest_data, assets_dir)
+            # 3. Upload images (and the cover) under p<N>, then commit version N atomically.
+            manifest_dir = os.path.dirname(os.path.abspath(manifest_path))
+            assets = collect_assets(manifest_data, os.path.join(manifest_dir, "assets"))
+            cover = collect_cover(manifest_dir, assets.keys())
             uploaded: list[str] = []
             try:
-                owner_id = fetch_owner_id(client, base_url, key, book_id) if assets else None
+                owner_id = fetch_owner_id(client, base_url, key, book_id) if assets or cover else None
                 for _attempt in range(MAX_VERSION_ATTEMPTS):
                     version = next_version(client, base_url, key, book_id)
                     prefix = asset_prefix_for_version(version)
                     if assets and owner_id:
                         upload_assets(client, base_url, key, owner_id, book_id, prefix, assets, uploaded)
+                    has_cover = bool(cover and owner_id) and upload_cover(
+                        client, base_url, key, owner_id, book_id, prefix, cover, uploaded)
                     try:
-                        record_parse_version(client, base_url, key, book_id, version, manifest_data)
+                        record_parse_version(client, base_url, key, book_id, version, manifest_data,
+                                             has_cover=has_cover)
                     except VersionConflict:
                         continue
                     return "completed"
@@ -496,6 +623,9 @@ def main(argv: list[str]) -> int:
         return 1
     if outcome == "rejected_scanned":
         print("Book marked as failed: the PDF has no text layer (scanned).")
+        return 0
+    if outcome == "too_large":
+        print("Book marked as failed (too_large): the manifest is over the block or size limit.")
         return 0
     if outcome == "book_deleted":
         print("The book was deleted during the parse; nothing was saved.")
