@@ -69,7 +69,7 @@ All in the private `book_images` bucket unless marked public.
         - the frozen `manifest`;
         - `has_cover`;
         - `asset_base`, the public path prefix `published/<book>/<publication_id>/`.
-    - **`published_books` view:** add `publication_id`, `published_at` and `has_cover`.
+    - **`published_books` view:** add `publication_id`, `published_at` and `has_cover`. Since `20261221000000` it is service_role only: a published book is reachable only through its link, never by listing.
 - **Rate limit:** publish and unpublish together, at most 20 calls per user per hour. Counters go in `private`, like `save_manifest_rate`.
 - **pgTAP:** every new rule gets a test. Include anon trying to:
     - read `codex_manifests`, `publications` and `books` of a published book;
@@ -148,7 +148,7 @@ Supabase edge function `publish-book`. POST with JSON `{ "action": "publish" | "
     - A service worker served at `/b/[slug]/sw.js`, scope `/b/<slug>/`, caches the page, its JS and CSS, and every image of the publication in a cache named `codex-<publication_id>`. When a newer publication id is seen online, it deletes the old caches for that slug.
     - An "Available offline" indicator, plus a short help line that some browsers (Safari) may clear offline books after weeks without use.
     - The global reader-wide PWA must not conflict: scope it to the static build only.
-- **Caching:** HTML `Cache-Control: public, max-age=0, s-maxage=60`. Images are immutable per publication path.
+- **Caching:** HTML `Cache-Control: public, max-age=0, s-maxage=60`. Images get `Cache-Control: public, max-age=86400`: paths are unique per publication, and one day bounds how long a takedown takes.
 - **Live preview page:** `preview.astro` reads `codex_manifests` as anon, which section 3 removes. Delete it; the editor has its own preview.
 - **CSP:**
     - `img-src` self, the Supabase origin and YouTube thumbnails;

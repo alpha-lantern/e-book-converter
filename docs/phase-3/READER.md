@@ -117,7 +117,7 @@ cd reader && npx wrangler login && npx wrangler deploy
 - **No edge caching of `/b/*` yet.** `s-maxage=60` is set, but Workers responses are not cached by Cloudflare's CDN unless the Worker uses the Cache API. Every page view, manifest and `sw.js` request calls `get_published_book`. That is fine at demo scale; add Cache API caching before real traffic.
 - **The whole manifest is in the page.** The island receives the full manifest as props, as the static reader always has. A book near the 5 MB limit makes a page of that size.
 - **Build-time configuration.** Changing the Supabase project means a rebuild.
-- **Image `Cache-Control` belongs to Storage.** `publish-book` copies the files with `public, max-age=31536000, immutable` (checked by the e2e spec). See the image-caching risk in [DEPLOY.md](DEPLOY.md).
+- **Image `Cache-Control` belongs to Storage.** `publish-book` copies the files with `public, max-age=86400`, one day to bound takedowns (checked by the e2e spec). See the image-caching risk in [DEPLOY.md](DEPLOY.md).
 - **Opaque images.** If Storage does not send CORS headers, the worker stores opaque responses. They work offline, but browsers count them generously against storage quota.
 - **Safari** may evict offline data after weeks without use; the page says so. iOS also stores each installed home-screen app separately.
 - **Offline flow:** `e2e/specs/publish.spec.ts` installs a book, goes offline and reloads in Chromium. Republish cleanup and Safari are not covered by a browser test.

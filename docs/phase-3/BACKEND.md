@@ -22,7 +22,7 @@ This file covers the backend part of [CONTRACTS.md](CONTRACTS.md) sections 2, 3 
 | `take_publish_slot(p_user_id)` | Publish/unpublish rate limit, 20 calls per user per hour. service_role only. Counters in `private.publish_rate`. |
 | `set_custom_cover(p_book_id, p_cover_id)` | Owner sets or clears the custom cover. `authenticated` only. |
 | `get_published_book(p_slug)` | The hosted reader's data source. `anon`, `authenticated`, `service_role`. |
-| view `published_books` | Now from the publication: `id, slug, title, description, author, seo_title, seo_description, seo_tags, updated_at, publication_id, published_at, has_cover`. |
+| view `published_books` | Now from the publication: `id, slug, title, description, author, seo_title, seo_description, seo_tags, updated_at, publication_id, published_at, has_cover`. service_role only since `20261221000000`: nobody can list published books through the API; readers use `get_published_book(slug)`. |
 | `books_slug_in_use(p_slug, p_book_id)` | Used by the books update guard (RLS hides other users' books). Executable by `authenticated`, so a client can also call it to check a slug before saving. |
 | `codex_strip_hidden(jsonb)`, `codex_cover_key(books)` | Helpers for the RPCs. service_role only. |
 | bucket `published` | **Public** read, 10 MB, webp/png/jpeg. No storage policies at all: anon and authenticated can neither write nor list. |
@@ -31,7 +31,7 @@ This file covers the backend part of [CONTRACTS.md](CONTRACTS.md) sections 2, 3 
 **Removed:**
 
 - the policies "Public can view manifests for published books" (`codex_manifests`) and "Public can view widgets for published books" (`widgets`), and anon's SELECT on both tables. Live data is never public.
-- the core policy "Public can view published books" on `books`. It let any signed-in user read every column of other users' published books. Nothing used it: the editor filters by `owner_id`, and the public reads `published_books`.
+- the core policy "Public can view published books" on `books`. It let any signed-in user read every column of other users' published books. Nothing used it: the editor filters by `owner_id`, and the public reads `get_published_book`.
 - `authenticated`'s UPDATE on `books.is_published`.
 
 **Changed:**
