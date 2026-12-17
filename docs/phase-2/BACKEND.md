@@ -1,7 +1,8 @@
 # Phase 2 backend: manifest versions and editor saves
 
 This file covers the backend part of [CONTRACTS.md](CONTRACTS.md) sections 2 and 3. It is implemented in
-`supabase/migrations/20261216000000_manifest_versions.sql`.
+`supabase/migrations/20261216000000_manifest_versions.sql`, with follow-ups in `20261217000000` and
+`20261218000000_save_rate_limit_and_restore_validation.sql` (save rate limit, restore re-validation).
 
 ## What exists
 
@@ -11,8 +12,9 @@ This file covers the backend part of [CONTRACTS.md](CONTRACTS.md) sections 2 and
 | `manifest_revision_seq` | Sequence for `revision`. A trigger gives each row a new value on every insert and every update. |
 | `books.current_version`, `books.status_detail` | Written by the server only. Guard triggers and column grants block clients. |
 | `books.enhancer_consent` | `boolean not null default false`. Owners can update it. |
-| `save_manifest(p_book_id, p_base_revision, p_manifest)` | The editor's save path. `authenticated` only. |
-| `restore_version(p_book_id, p_version, p_base_revision)` | Copies an old version into a new `revert` version. `authenticated` only. |
+| `save_manifest(p_book_id, p_base_revision, p_manifest)` | The editor's save path. `authenticated` only. At most 60 saves per user per minute (`20261218000000`). |
+| `restore_version(p_book_id, p_version, p_base_revision)` | Copies an old version into a new `revert` version. `authenticated` only. Re-validates the version it restores (`20261218000000`). |
+| `private.save_manifest_rate`, `private.take_save_slot(uuid)` | The save counters and the function that takes a slot. No client role (not even `service_role`) can reach the `private` schema. |
 | `record_parse_version(p_book_id, p_version, p_manifest, p_parser_version)` | The parser's atomic commit. `service_role` only. |
 | `codex_manifest_schema()` | Holds the embedded JSON Schema (see "Schema drift" below). |
 | `codex_manifest_problem(jsonb)` | Runs the section 2 rules and the pg_jsonschema check. Returns NULL when the manifest is OK, otherwise a reason. |
@@ -30,7 +32,8 @@ The RPCs raise SQLSTATE `P0001`. The **message is the error code**. The `DETAIL`
 | --- | --- | --- |
 | `not_found` | Not signed in, the book does not exist, the book belongs to someone else (same answer, so book ids can't be probed), or the version to restore does not exist or was pruned. | Show "not found". |
 | `version_conflict` | `p_base_revision` is not the revision of the current version. This includes NULL, a book that has no current version yet, and a new parse or another tab having saved since the book was loaded. | Reload the current version, then let the user re-apply their changes. |
-| `invalid_manifest` | The manifest breaks a section 2 rule or the schema. `details` names the first problem, e.g. `Block 3: image src must be assets/<id>.<webp\|png\|jpg\|jpeg>.` | Show `details`. |
+| `invalid_manifest` | The manifest breaks a section 2 rule or the schema. `details` names the first problem, e.g. `Block 3: image src must be assets/<id>.<webp\|png\|jpg\|jpeg>.` For `restore_version`, the version to restore breaks one. | Show `details`. |
+| `rate_limited` | `save_manifest` only: the user made more than 60 successful saves in the current one-minute window. | Autosave retries with backoff. |
 
 Calls without the right privilege (anon calling `save_manifest`, or a client calling `record_parse_version`) fail with `42501`.
 
@@ -50,7 +53,11 @@ Calls without the right privilege (anon calling `save_manifest`, or a client cal
     - `save_manifest`, `restore_version` and `record_parse_version` overwrite these fields from the books row before they store anything. `author` falls back to the manifest's value when the books column is NULL.
     - When a book is renamed, the hybrid-sync trigger updates `codex_manifests` only. It does not touch the current version, so the editor's revision does not change and its next autosave does not conflict.
     - **Known drift:** after a rename, those meta fields differ between `codex_manifests` and the current version until the next save. Nothing else differs.
-- **Validation (`save_manifest` only):**
+- **Rate limit (`save_manifest`):**
+    - 60 successful saves per user in a fixed one-minute window that starts with the first save. Autosave waits about 1.5 s after the last change, so typing produces at most about 40 saves a minute.
+    - The slot is taken before the owner check, so saves to books the user does not own count too.
+    - A save that fails (`version_conflict`, `invalid_manifest`, `not_found`, or `rate_limited` itself) does not count: the error rolls back the whole call, including its counter update. See "Known gaps".
+- **Validation (`save_manifest` and, since `20261218000000`, `restore_version`):**
     - Explicit checks run first, so the error messages are precise:
         - ids;
         - duplicate ids;
@@ -62,13 +69,14 @@ Calls without the right privilege (anon calling `save_manifest`, or a client cal
         - 20 000 blocks;
         - 5 MB.
     - Then `extensions.jsonb_matches_schema()` runs against the embedded schema.
-    - Parser output is validated by the Pydantic `CodexManifest` model in `sync_manifest.py`. It is not checked against the section 2 rules. A parsed book that breaks one of them can still be opened, but the editor's first save reports the problem.
+    - Parser output is validated by the Pydantic `CodexManifest` model in `sync_manifest.py`. It is not checked against the section 2 rules (block ids are: the model uses the section 2 id format). A parsed book that breaks one of them can still be opened, but the editor's first save reports the problem, and restoring such a version later gives `invalid_manifest`.
     - Text in a PDF that happens to look like `[x](y)` with a non-http target is treated as an invalid link on save.
 - **Parse commits:** `scripts/sync_manifest.py` does the following:
     1. It reads `max(version)+1` as N.
     2. It uploads the images to `book_images/<owner>/<book>/pN/`.
     3. It calls `record_parse_version(N)`, which inserts the version, sets `current_version`, refreshes `codex_manifests`, sets `status=completed`, and clears `error_log` and `status_detail`.
     4. If an editor save took N in the meantime, the call fails with `version_conflict`. The script then re-uploads under the next number and retries, up to 3 times.
+    5. If the book was deleted in the meantime: when the books row is already gone before the upload, nothing is uploaded; when `record_parse_version` fails with `not_found`, the script removes every image it uploaded in this run (all attempted `pN/` folders). It then prints a notice and exits 0. If that removal fails, it exits 1 and the files stay until the sweep below removes them.
 
   Image srcs stay relative (`assets/<name>.webp`).
 - **Progress (`status_detail`):**
@@ -98,11 +106,25 @@ Calls without the right privilege (anon calling `save_manifest`, or a client cal
     4. Only then is the books row deleted. `manifest_versions`, `codex_manifests` and the other child rows cascade.
     - **Partial failure:** if listing or removing any file fails, or anything is left, the row is **not** deleted. The editor shows a retryable error ("Codex could not remove all of this book's files, so the book was kept. Try deleting it again."). Some images may already be gone, so the book can show missing images until it is deleted for good. A retry picks up what is left.
     - Always delete through the Storage API. Supabase Storage refuses plain SQL deletes on `storage.objects` (trigger `protect_objects_delete`, unless `storage.allow_delete_query` is set). Removing the rows that way would also leave the files behind in the underlying object store.
-    - **Not covered:** a book deleted while its parse is still running. The parser can upload images after the editor listed the folder; `record_parse_version` then fails with `not_found` and those images stay orphaned. A server-side sweep (service_role) is the fix; see "Known gaps".
+    - **A book deleted while its parse is still running:** the parser can upload images after the editor listed the folder. `record_parse_version` then fails with `not_found` (it locks the books row, so it never writes for a deleted book), and `sync_manifest.py` removes its own uploads (step 5 of "Parse commits"). What a crash or a failed removal leaves behind is found by `supabase/scripts/sweep_orphaned_images.py` (below).
+
+## Orphaned images sweep
+
+`supabase/scripts/sweep_orphaned_images.py` lists every `book_images/<owner>/<book>/` folder with the service role, checks which books still exist, and reports the folders of books that don't.
+
+```
+NEXT_PUBLIC_SUPABASE_URL=… SUPABASE_SERVICE_ROLE_KEY=… python supabase/scripts/sweep_orphaned_images.py          # dry run (default)
+… python supabase/scripts/sweep_orphaned_images.py --apply                                                        # delete
+```
+
+- A non-local URL needs `--i-know-this-is-production` as well.
+- Only folders whose owner and book names are UUIDs are considered, and each book is checked again right before its folder is removed.
+- It is not scheduled anywhere; run it by hand when needed.
 
 ## Known gaps (accepted)
 
-- **Images orphaned by a delete during a parse** (see "Deleting a book" above). Needs a service_role sweep of `book_images/<owner>/<book>/` folders whose book no longer exists, for example at the end of `sync_manifest.py` when `record_parse_version` reports `not_found`.
+- **Orphaned images are only cleaned up by hand.** `sync_manifest.py` removes its own uploads when the book was deleted during the parse. If it crashes, or that removal fails, the files stay until someone runs the sweep script above.
+- **Failed saves are not rate-limited.** A failing `save_manifest` call rolls back its counter update, so a client that keeps sending invalid or conflicting saves is never limited by it. Each such call still costs a validation run (bounded by the 5 MB limit). Counting failures needs a write that survives the rollback (for example a separate connection), or a limit in front of PostgREST. `restore_version` has no rate limit.
 
 - **Published books lose their images in the dynamic reader until Phase 3.**
     - `codex_manifests` now holds relative srcs, and the files live in the private `book_images` bucket.
@@ -154,7 +176,7 @@ deno test supabase/functions/trigger-parser/validation_test.ts
 Run these from your own linked checkout.
 
 1. **pg_jsonschema:** check that it is available (Dashboard → Database → Extensions). The migration enables it in schema `extensions`.
-2. **Migrations:** `supabase db push` applies `20261216000000` and `20261217000000`. Save the output and look for the backfill NOTICE. Run this right before step 3. Once the migration is applied, anon can no longer read `books`, so the reader's public paths must already use `published_books` (agent A's reader change).
+2. **Migrations:** `supabase db push` applies `20261216000000`, `20261217000000` and `20261218000000`. Save the output and look for the backfill NOTICE. Run this right before step 3. Once the migration is applied, anon can no longer read `books`, so the reader's public paths must already use `published_books` (agent A's reader change).
 3. **Reader:** deploy the reader change at the same time as step 2.
 4. **Image backfill:**
     - Dry run first: `NEXT_PUBLIC_SUPABASE_URL=… SUPABASE_SERVICE_ROLE_KEY=… python supabase/scripts/backfill_book_images.py --i-know-this-is-production`.
