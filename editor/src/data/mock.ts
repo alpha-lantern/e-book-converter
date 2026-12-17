@@ -212,6 +212,7 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       isPublished: b.isPublished,
       currentVersion: b.currentVersion,
       updatedAt: iso(b.updatedAt),
+      coverUrl: null, // Phase 3 placeholder: covers land with the editor PR
     };
   }
 
@@ -224,6 +225,8 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       seoDescription: b.seoDescription,
       seoTags: [...b.seoTags],
       enhancerConsent: b.enhancerConsent,
+      coverSource: 'none',
+      publication: null,
     };
   }
 
@@ -608,6 +611,20 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
         if (m) out[src] = placeholderImage(m[1]);
       }
       return out;
+    },
+
+    // Phase 3 placeholders (docs/phase-3/CONTRACTS.md section 6); the editor PR implements them.
+    async publish() {
+      throw new BackendError('unknown', 'Publishing is not available yet.');
+    },
+    async unpublish() {
+      throw new BackendError('unknown', 'Publishing is not available yet.');
+    },
+    async uploadCover() {
+      throw new BackendError('unknown', 'Covers are not available yet.');
+    },
+    async resetCover() {
+      throw new BackendError('unknown', 'Covers are not available yet.');
     },
 
     debug: {

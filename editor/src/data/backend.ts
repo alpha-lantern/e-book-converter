@@ -2,7 +2,8 @@
  * The editor's only door to the backend. UI code depends on this interface,
  * never on Supabase directly, so the canvas and screens can run against the
  * in-memory mock (mock.ts) and the real implementation (supabase.ts)
- * interchangeably. Contract: docs/phase-2/CONTRACTS.md, section 4.
+ * interchangeably. Contract: docs/phase-2/CONTRACTS.md, section 4, extended by
+ * docs/phase-3/CONTRACTS.md, section 6 (publishing and covers).
  *
  * Owned by the orchestrator: change it there first.
  */
@@ -22,6 +23,34 @@ export interface BookSummary {
   isPublished: boolean;
   currentVersion: number | null;
   updatedAt: string; // ISO timestamp
+  /** Short-lived URL of the book's effective cover (custom, else parsed); null when none. */
+  coverUrl: string | null;
+}
+
+/** The book's current public copy (phase-3 CONTRACTS section 3). */
+export interface PublicationInfo {
+  id: string;
+  /** The manifest version that was frozen into this publication. */
+  version: number;
+  publishedAt: string; // ISO timestamp
+  /** Public reader path, e.g. "/b/home-composting-guide". Prefix with the reader origin. */
+  path: string;
+  /**
+   * True when the private book changed after publishing: a newer current
+   * version, or book settings or cover updated after publishedAt.
+   */
+  isBehind: boolean;
+}
+
+export type CoverSource = 'custom' | 'parsed' | 'none';
+
+/** The three files of a cover (phase-3 CONTRACTS section 4). */
+export interface CoverFiles {
+  /** The cover itself, longest side at most 1600 px. */
+  image: Blob;
+  /** Square PNG icons for the installed app. */
+  icon192: Blob;
+  icon512: Blob;
 }
 
 export interface BookDetails extends BookSummary {
@@ -32,12 +61,15 @@ export interface BookDetails extends BookSummary {
   seoTags: string[];
   /** Per-book AI enhancer consent; off by default (CONTRACTS section 3). */
   enhancerConsent: boolean;
+  coverSource: CoverSource;
+  /** Null while unpublished. */
+  publication: PublicationInfo | null;
 }
 
 export type EditableBookFields = Partial<
   Pick<
     BookDetails,
-    'title' | 'description' | 'author' | 'seoTitle' | 'seoDescription' | 'seoTags' | 'enhancerConsent'
+    'title' | 'description' | 'author' | 'seoTitle' | 'seoDescription' | 'seoTags' | 'enhancerConsent' | 'slug'
   >
 >;
 
@@ -73,6 +105,10 @@ export type BackendErrorCode =
   | 'invalid_manifest'
   | 'rate_limited'
   | 'invalid_file'
+  /** publish() without confirmRights, or a slug change while published. */
+  | 'not_allowed'
+  /** updateBook({slug}) with a slug another book already uses. */
+  | 'slug_taken'
   | 'not_authenticated'
   | 'network'
   | 'unknown';
@@ -137,4 +173,16 @@ export interface CodexBackend {
 
   /** Maps manifest-relative srcs ("assets/x.webp") to short-lived URLs. */
   resolveImageUrls(bookId: string, assetPrefix: string, srcs: string[]): Promise<Record<string, string>>;
+
+  /**
+   * Freezes the current version into a new public copy, replacing any earlier
+   * one. The creator must confirm they have the rights to publish the book.
+   */
+  publish(bookId: string, opts: { confirmRights: true }): Promise<PublicationInfo>;
+  /** Removes the public copy and its files. No-op when not published. */
+  unpublish(bookId: string): Promise<void>;
+  /** Stores a custom cover; the editor prepares the files (CONTRACTS section 4). */
+  uploadCover(bookId: string, files: CoverFiles): Promise<BookDetails>;
+  /** Drops the custom cover; the parsed first page applies again, if any. */
+  resetCover(bookId: string): Promise<BookDetails>;
 }

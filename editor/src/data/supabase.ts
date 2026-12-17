@@ -72,6 +72,7 @@ export function toSummary(r: BookRow): BookSummary {
     isPublished: Boolean(r.is_published),
     currentVersion: r.current_version ?? null,
     updatedAt: r.updated_at,
+    coverUrl: null, // Phase 3 placeholder: covers land with the editor PR
   };
 }
 
@@ -84,6 +85,8 @@ function toDetails(r: BookRow): BookDetails {
     seoDescription: r.seo_description ?? null,
     seoTags: r.seo_tags ?? [],
     enhancerConsent: Boolean(r.enhancer_consent),
+    coverSource: 'none',
+    publication: null,
   };
 }
 
@@ -495,6 +498,20 @@ export function createSupabaseBackend(opts: SupabaseBackendOptions): CodexBacken
         if (src && item.signedUrl && !item.error) out[src] = item.signedUrl;
       }
       return out;
+    },
+
+    // Phase 3 placeholders (docs/phase-3/CONTRACTS.md section 6); the editor PR implements them.
+    async publish() {
+      throw new BackendError('unknown', 'Publishing is not available yet.');
+    },
+    async unpublish() {
+      throw new BackendError('unknown', 'Publishing is not available yet.');
+    },
+    async uploadCover() {
+      throw new BackendError('unknown', 'Covers are not available yet.');
+    },
+    async resetCover() {
+      throw new BackendError('unknown', 'Covers are not available yet.');
     },
   };
   return backend;
