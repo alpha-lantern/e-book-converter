@@ -336,12 +336,20 @@ def test_sync_manifest_upstream_error_fails_closed(tmp_path, monkeypatch, supaba
     assert "secret-test-key" not in out and "internal details" not in out
 
 
-def test_sync_manifest_missing_book_row_fails(tmp_path, monkeypatch, supabase_env):
-    # record_parse_version raises not_found (PostgREST: HTTP 400) for an unknown book.
+def test_sync_manifest_missing_book_row_stores_nothing(tmp_path, monkeypatch, supabase_env, capsys):
+    # record_parse_version raises not_found (PostgREST: HTTP 400) for a book that no
+    # longer exists (deleted during the parse). Nothing is stored; the run ends with
+    # a notice and exit 0 (there is nothing left to save).
+    calls = []
+
     def handler(request):
+        calls.append((request.method, request.url.path))
         if request.method == "POST":
             return httpx.Response(400, json={"code": "P0001", "message": "not_found"})
         return httpx.Response(200, json=[])
 
     _patch_client(monkeypatch, handler)
-    assert sync_manifest.main(["x", BOOK, _write_manifest(tmp_path, _valid_manifest())]) == 1
+    assert sync_manifest.main(["x", BOOK, _write_manifest(tmp_path, _valid_manifest())]) == 0
+    assert "deleted during the parse" in capsys.readouterr().out
+    assert [c for c in calls if c[0] == "POST"] == [("POST", "/rest/v1/rpc/record_parse_version")]
+    assert not any(m == "DELETE" for m, _ in calls)
