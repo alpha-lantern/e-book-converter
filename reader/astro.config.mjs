@@ -163,6 +163,7 @@ export default defineConfig({
     plugins: [tailwindcss()],
     define: {
       __CODEX_STATIC_PWA__: JSON.stringify(!hosted),
+      __CODEX_HOSTED__: JSON.stringify(hosted),
     },
   },
 });

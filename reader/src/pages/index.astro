@@ -3,25 +3,40 @@ import Layout from '../layouts/Layout.astro';
 import DynamicReader from '../components/DynamicReader';
 import { assetBaseFromManifestUrl, bundledAssetBaseUrl, bundledManifest } from '../utils/bundledManifest';
 import { loadManifest } from '../utils/manifestLoader';
+import type { CodexManifest } from '../types/codex';
 
-// Load the manifest using the loader utility.
-const manifestUrl = import.meta.env.PUBLIC_MANIFEST_URL;
-const manifest = await loadManifest(manifestUrl || bundledManifest);
-const { meta } = manifest;
-// Manifest-relative image paths resolve against the manifest's own location.
-const assetBaseUrl = manifestUrl ? assetBaseFromManifestUrl(manifestUrl) : bundledAssetBaseUrl;
+// Hosted target (__CODEX_HOSTED__, astro.config.mjs): `/` is a minimal page.
+// Books live at /b/<slug>/; there is no book list yet. The static build is unchanged.
+const hosted = __CODEX_HOSTED__;
 
+let manifest: CodexManifest | null = null;
+let assetBaseUrl: string | undefined;
+if (!hosted) {
+  // Load the manifest using the loader utility.
+  const manifestUrl = import.meta.env.PUBLIC_MANIFEST_URL;
+  manifest = await loadManifest(manifestUrl || bundledManifest);
+  // Manifest-relative image paths resolve against the manifest's own location.
+  assetBaseUrl = manifestUrl ? assetBaseFromManifestUrl(manifestUrl) : bundledAssetBaseUrl;
+}
 
 // SEO Metadata Extraction
-const seoTitle = meta.seo?.title || meta.title;
-const seoDescription = meta.seo?.description || meta.description || undefined;
-const seoKeywords = meta.seo?.keywords;
+const meta = manifest?.meta;
+const seoTitle = meta ? meta.seo?.title || meta.title : 'Codex reader';
+const seoDescription = meta ? meta.seo?.description || meta.description || undefined : undefined;
+const seoKeywords = meta?.seo?.keywords;
 ---
 
-<Layout title={seoTitle} description={seoDescription} keywords={seoKeywords}>
-	<DynamicReader
-		client:load
-		initialManifest={manifest}
-		assetBaseUrl={assetBaseUrl}
-	/>
-</Layout>
+{
+  hosted || !manifest ? (
+    <Layout title="Codex reader" forceNoindex>
+      <main class="max-w-xl mx-auto my-24 px-6 text-center">
+        <h1 class="text-2xl font-bold mb-4">Codex reader</h1>
+        <p class="text-text-muted">This site shows books published with Codex. Open a book through the link its author shared.</p>
+      </main>
+    </Layout>
+  ) : (
+    <Layout title={seoTitle} description={seoDescription} keywords={seoKeywords}>
+      <DynamicReader client:load initialManifest={manifest} assetBaseUrl={assetBaseUrl} />
+    </Layout>
+  )
+}

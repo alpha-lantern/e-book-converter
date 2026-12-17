@@ -69,7 +69,7 @@ Calls without the right privilege (anon calling `save_manifest`, or a client cal
         - 20 000 blocks;
         - 5 MB.
     - Then `extensions.jsonb_matches_schema()` runs against the embedded schema.
-    - Parser output is validated by the Pydantic `CodexManifest` model in `sync_manifest.py`. It is not checked against the section 2 rules (block ids are: the model uses the section 2 id format). A parsed book that breaks one of them can still be opened, but the editor's first save reports the problem, and restoring such a version later gives `invalid_manifest`.
+    - Parser output is now checked against the section 2 rules too (Phase 3): `sync_manifest.py` normalizes it and checks it with `engine/codex_engine/manifest_rules.py` before uploading anything, and `record_parse_version` rejects a manifest that fails `codex_manifest_problem()` with `invalid_manifest`. Too-large books fail with `too_large`. See [../phase-3/CONTRACTS.md](../phase-3/CONTRACTS.md) section 1.
     - Text in a PDF that happens to look like `[x](y)` with a non-http target is treated as an invalid link on save.
 - **Parse commits:** `scripts/sync_manifest.py` does the following:
     1. It reads `max(version)+1` as N.
